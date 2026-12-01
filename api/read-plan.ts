@@ -10,7 +10,7 @@
  * Reply: { walls, rooms, dimension, entrance, notes } in fractions of the image — normalised on the client.
  */
 
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5'
+const MODEL = (process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5').trim()
 const MAX_BODY = 4_400_000 // Vercel's request limit is 4.5 MB
 const MEDIA = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const TYPES = ['living', 'bedroom', 'kitchen', 'dining', 'bath', 'office', 'corridor', 'garage', 'store', 'other']
@@ -86,7 +86,7 @@ ${RULES}`
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const key = process.env.ANTHROPIC_API_KEY
+  const key = (process.env.ANTHROPIC_API_KEY ?? '').trim()
   if (!key) return fail('not_configured', 503)
   if (!sameOrigin(req)) return fail('forbidden', 403)
 
@@ -142,7 +142,7 @@ export async function POST(req: Request): Promise<Response> {
       signal: AbortSignal.timeout(110_000),
     })
   } catch (e) {
-    console.error('read-plan: upstream fetch failed', (e as Error)?.name)
+    console.error('read-plan: upstream fetch failed', (e as Error)?.name, String((e as Error)?.message ?? '').slice(0, 160))
     return fail('server', 504)
   }
 

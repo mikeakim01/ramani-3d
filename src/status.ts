@@ -42,7 +42,7 @@ interface Health {
   region: string | null
   commit: string | null
   commitMessage: string | null
-  anthropic?: { key: 'valid' | 'invalid' | 'missing' | 'unreachable' | 'model_unavailable'; model: string; modelName: string | null; latencyMs: number | null }
+  anthropic?: { key: 'valid' | 'invalid' | 'missing' | 'unreachable' | 'model_unavailable'; model: string; modelName: string | null; latencyMs: number | null; reason?: string | null }
 }
 
 async function serverChecks(): Promise<{ checks: Check[]; health: Health | null }> {
@@ -64,9 +64,9 @@ async function serverChecks(): Promise<{ checks: Check[]; health: Health | null 
   if (!health) checks.push({ name: 'Claude plan reading', state: 'fail', detail: 'Unknown: the server is not responding' })
   else if (!a || a.key === 'missing') checks.push({ name: 'Claude plan reading', state: 'warn', detail: 'Off: no ANTHROPIC_API_KEY set. Plans are read in the browser only.' })
   else if (a.key === 'valid') checks.push({ name: 'Claude plan reading', state: 'ok', detail: `Key works · model ${a.modelName ?? a.model}`, ms: a.latencyMs ?? undefined })
-  else if (a.key === 'invalid') checks.push({ name: 'Claude plan reading', state: 'fail', detail: 'The Anthropic API key was rejected. Replace it in Vercel and redeploy.' })
-  else if (a.key === 'model_unavailable') checks.push({ name: 'Claude plan reading', state: 'fail', detail: `Model “${a.model}” isn’t available to this key. Change ANTHROPIC_MODEL.` })
-  else checks.push({ name: 'Claude plan reading', state: 'warn', detail: 'Couldn’t reach Anthropic just now. Plans fall back to browser reading.', ms: a.latencyMs ?? undefined })
+  else if (a.key === 'invalid') checks.push({ name: 'Claude plan reading', state: 'fail', detail: `The Anthropic API key was rejected. Replace it in Vercel and redeploy.${a.reason ? ` (${a.reason})` : ''}` })
+  else if (a.key === 'model_unavailable') checks.push({ name: 'Claude plan reading', state: 'fail', detail: `Model “${a.model}” isn’t available to this key. Change ANTHROPIC_MODEL.${a.reason ? ` (${a.reason})` : ''}` })
+  else checks.push({ name: 'Claude plan reading', state: 'warn', detail: `Couldn’t reach Anthropic just now. Plans fall back to browser reading.${a.reason ? ` (${a.reason})` : ''}`, ms: a.latencyMs ?? undefined })
 
   // 3. plan-reading endpoint is deployed and accepts this site (an empty request is rejected before any Claude call)
   try {
