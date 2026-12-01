@@ -406,3 +406,15 @@ td:last-child { text-align: right; padding-left: 12px }
   .start { min-height: 0 }
   .appfoot { flex-direction: column; align-items: flex-start }
 }
+
+/* ---------- drawing aids ---------- */
+.overlay .guide { stroke: var(--azzurro); fill: none; pointer-events: none }
+.overlay .snap-mark { fill: none; stroke: var(--giallo); pointer-events: none }
+.overlay .snap-mark.free { stroke: var(--rosso-hi) }
+.overlay .chain-start { fill: rgb(255 214 10 / .25); stroke: var(--giallo); pointer-events: none }
+.overlay .room-draft { fill: rgb(212 0 0 / .08); stroke: rgb(212 0 0 / .75); pointer-events: none }
+.overlay .measure-tag rect { fill: #111; opacity: .88 }
+.overlay .measure-tag text { fill: #fff; font-family: var(--font); font-weight: 700; text-anchor: middle; dominant-baseline: middle; paint-order: normal; stroke: none }
+.overlay .op.ghost { opacity: .7; pointer-events: none; stroke-dasharray: none }
+.overlay .op.ghost.blocked { stroke: var(--rosso) !important; opacity: .5 }
+.sheet[data-tool='room'] { cursor: crosshair }

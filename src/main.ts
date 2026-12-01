@@ -48,14 +48,15 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   const STEPS: Record<number, StepDef> = {
     2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
-    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'room', 'pan'] },
     5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'pan'] },
-    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'pan'] },
+    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
   }
   const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
     select: { label: 'Select', key: 'V', icon: 'M5 3l14 8-6 1.6L10 19z' },
-    wall: { label: 'Draw wall', key: 'W', icon: 'M4 20 20 4' },
+    wall: { label: 'Draw wall · drag, or click point to point', key: 'W', icon: 'M4 20 20 4' },
+    room: { label: 'Draw room · drag a rectangle', key: 'R', icon: 'M4 5h16v14H4z' },
     door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
     label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
@@ -631,7 +632,15 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (s.kind === 'wall') {
       const w = project.walls.find((x) => x.id === s.id)
       if (!w) return
-      box.append(title('Selected wall'), kv('Length', `${fmt(len(w) * sc)} m`), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), del('Delete wall', deleteSel))
+      // typing a length keeps the first end and moves the second along the wall
+      const setLen = (m: number) => {
+        const L = len(w), k = m / sc / L
+        if (!(k > 0) || !isFinite(k)) return
+        w.b = { x: w.a.x + (w.b.x - w.a.x) * k, y: w.a.y + (w.b.y - w.a.y) * k }
+        for (const o of w.openings) o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at))
+        commit()
+      }
+      box.append(title('Selected wall'), field('Length (m)', numInput(len(w) * sc, 0.05, setLen)), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), del('Delete wall', deleteSel))
     } else if (s.kind === 'opening') {
       const w = project.walls.find((x) => x.id === s.wallId)
       const o = w?.openings.find((x) => x.id === s.id)
@@ -810,7 +819,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
     if (mod) return
     if (e.key === 'Delete' || e.key === 'Backspace') { if (editor.sel) { e.preventDefault(); deleteSel() } return }
-    if (e.key === 'Escape') { selectTool(STEPS[step].tools[0] ?? 'select'); editor.select(null); return }
+    if (e.key === 'Escape') { if (editor.cancelDraft()) return; selectTool(STEPS[step].tools[0] ?? 'select'); editor.select(null); return }
     if (e.key.toLowerCase() === 'f') { editor.fit(); editor.render(); return }
     const t = (Object.keys(TOOL) as Tool[]).find((k) => TOOL[k].key.toLowerCase() === e.key.toLowerCase())
     if (t && STEPS[step].tools.includes(t)) selectTool(t)

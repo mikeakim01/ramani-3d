@@ -2,20 +2,21 @@
 
 Turn a floor plan into a 3D model you can walk through.
 
-Upload a PDF, PNG or JPG floor plan. Ramani 3D reads it, checks its own reading against your drawing, and reveals the finished 3D model:
+Upload a PDF, PNG or JPG floor plan. Ramani 3D reads it on your device and reveals a furnished 3D model:
 
-1. **Pixel reading.** The in-browser wall finder reads walls, doors and windows straight from the drawing's ink.
-2. **Claude reads the plan.** On the server, Claude turns the image into a structured plan: walls with their doors and windows, room names, a dimension for the scale, and the main entrance.
-3. **Checks 2 and 3: compare and correct.** The best reading so far is drawn over the plan, with the wall ink it missed in yellow and walls with nothing under them in magenta. Claude looks at that picture and returns a corrected plan. These checks are skipped once a reading matches 93% or better.
-4. **Best reading wins.** Every reading is scored against the drawing, and the highest score is used to build the model.
-   - Ink coverage, both ways, counts for 45% of the score.
-   - Whether each named room is closed, with one room per name, counts for 30%.
-   - Whether walls join other walls instead of floating loose counts for 25%.
-5. **Reveal.** A full-screen build screen runs for at least 20 seconds, then opens onto the 3D model.
-   - The model has orbit and walk-through modes, snapshot (PNG), GLB export and project save (JSON).
-   - **Edit plan** opens the step-by-step checks for scale, walls, doors and windows, rooms and the entrance.
+1. **Reading the walls.** Walls, doors and windows are read from the drawing's ink.
+   - Long windows are bridged, whatever their length.
+   - If the drawing shows door swings, only gaps with a swing become doors. Corridor and open-plan openings stay open.
+   - Loose bits such as scale bars are dropped.
+2. **Reading the labels.** Room names come from the PDF's text layer, or from on-device text recognition (Tesseract, served from `/ocr`). Names are recognised in English and Swahili and set each room's name and type.
+   - **Scale:** read from the overall dimension or the "A × B m" room sizes.
+3. **Checking.** Each wall reading is re-scored against the labels, and the best one is kept.
+4. **Reveal.** A build screen runs for at least 20 seconds, then opens onto the 3D model.
+   - **Viewing:** orbit or walk through, with roof styles (none, flat, gable, hip, shed) and furniture laid out around doors and windows.
+   - **Saving:** snapshot (PNG), GLB export and project file (JSON).
+   - **Fixing:** **Edit plan** opens the step-by-step checks. The drawing tools snap to wall ends, to points along walls and to line-ups, with guides and live lengths. You can drag or click point to point to draw walls, use the Room tool (R) to draw rectangles, see a preview while placing doors and windows, and type exact wall lengths.
 
-Without an Anthropic API key, only the pixel reading runs, and the rest works the same.
+Claude plan reading is switched off for now (`CLAUDE_ENABLED` in `src/config.ts`). The server code in `/api` is kept for when it's switched back on.
 
 ## Stack
 
@@ -82,4 +83,4 @@ The checks refresh every minute while the page is open. For outside monitoring, 
 
 ## Privacy
 
-Plans are processed in the browser and are not uploaded or stored. When Claude reading is turned on and checked, a downscaled copy of the plan is sent to Anthropic through `/api/read-plan` up to 3 times, along with overlay pictures of the readings for the checks. Nothing is stored.
+Plans are processed in the browser and are not uploaded or stored; the text recognition also runs on the device. If Claude reading is switched back on and checked, a downscaled copy of the plan is sent to Anthropic through `/api/read-plan` up to 3 times, along with overlay pictures of the readings for the checks. Nothing is stored.
