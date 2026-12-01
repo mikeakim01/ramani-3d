@@ -1,0 +1,248 @@
+# Ramani 3D — Feature Inventory
+
+**As of commit `92dd6eb` (1 December 2026).**
+
+**Status key:**
+- ✅ **verified:** passed the automated regression run on the production build (`tests/e2e/regression.py`).
+- ✅ **manual:** verified by hand or by a scripted check on 1 December 2026.
+- ⚠️ **degraded:** works with known failures.
+- ⏸ **off:** switched off.
+- ❓ **unverified:** not exercised.
+
+**Regression risk:** how likely the planned Phase 0/1 changes are to break the feature (H/M/L).
+
+---
+
+## Input and analysis
+
+### F1. Upload: PDF, PNG, JPG, WebP, drag-and-drop
+- **Implementation:** file input and window drop handler. Images are downscaled to 2400 px. A PDF has page 1 rendered by pdf.js, and its text layer is extracted.
+- **Files:** `io.ts`, `main.ts` (openPlan).
+- **Dependencies:** pdfjs-dist.
+- **Status:**
+  - ✅ verified (PDF, PNG); ⚠️ JPG scan-like (see F3).
+  - ❓ drag-and-drop.
+- **Limits:**
+  - Page 1 only.
+  - 40 MB cap.
+  - No DWG, DXF or IFC.
+- **Improvements:** pick the PDF page; multi-page sets.
+- **Risk:** M. Moving to the metre model changes what upload produces.
+
+### F2. Demo house
+- **Files:** `sample.ts`, `main.ts`.
+- **Status:** ✅ verified (14 walls, 19 openings, 6 rooms).
+- **Risk:** L.
+
+### F3. Wall, door and window detection (pixel reading)
+- **Implementation:**
+  - Ink mask: Otsu threshold, distance transform, wall mask and wall runs.
+  - Collinear joins across gaps: a window if thin lines run along the gap (any length); a door if a swing is drawn (swing mode is learned per drawing).
+  - Walls are extended to meet other walls, and loose groups are dropped.
+  - 5 sensitivities are run and scored.
+- **Files:** `detect.ts`, `learn.ts`.
+- **Status:**
+  - ✅ manual on the A-101 CAD PDF: all doors and windows except the linen cupboard door.
+  - ✅ verified on the demo.
+  - ⚠️ on the scan-like JPG: 64 walls, because stray strokes become walls.
+- **Limits:**
+  - Straight walls only, axis-aligned.
+  - Messy scans and photos.
+  - Rotated plans.
+- **Risk:** L if left untouched (it should be).
+
+### F4. Label reading: room names and scale
+- **Implementation:**
+  - Text comes from the PDF text layer or on-device Tesseract OCR, with sparse-text mode and a 90 s limit.
+  - Room names are matched with English and Swahili keywords.
+  - Scale comes from the largest mm dimension outside the building, or from "A × B m" room sizes, plausibility-checked against the wall-thickness guess.
+- **Files:** `ocr.ts`, `labels.ts`, `pipeline.ts`, `scripts/copy-ocr.mjs`.
+- **Dependencies:** tesseract.js, @tesseract.js-data/eng.
+- **Status:**
+  - ✅ manual on A-101: 13 of 13 names; scale within 0.1%.
+  - ⚠️ demo plan: 3 of 8 names, and its metre dimensions ("7.00") are ignored.
+- **Limits:**
+  - Metre-formatted dimensions aren't parsed.
+  - Rotated text isn't read.
+  - About 7 MB to download on first use.
+- **Risk:** L.
+
+### F5. Reading check and best-reading choice
+- **Implementation:** score = ink recall ×0.25 + precision ×0.2 + named rooms closed ×0.3 + walls joined ×0.25.
+- **Files:** `match.ts`, `pipeline.ts`.
+- **Status:** ✅ verified.
+- **Risk:** L.
+
+### F6. Claude plan reading (read + 2 self-checks)
+- **Files:** `ai.ts`, `api/read-plan.ts`, `api/health.ts`, `config.ts`.
+- **Status:** ⏸ off. It was never confirmed against the real API: the key check failed fast before it was switched off.
+- **Limits:**
+  - Writes into the model with no preview or approval.
+  - Sends the plan to a third party, needing explicit consent (the brief's rule).
+- **Risk:** L while off.
+
+### F7. Build screen (at least 20 s)
+- **Files:** `loader.ts`, `main.ts`.
+- **Status:** ✅ verified (22.6 s on the demo).
+- **Risk:** L.
+
+## 2D editing (the Edit plan steps)
+
+### F8. Scale calibration (measure tool)
+- **Files:** `editor.ts` (scale tool), `main.ts` (dialog).
+- **Status:** ✅ verified.
+- **Limits:** changing the scale rescales the whole model, because the model is pixel-based.
+- **Risk:** **H.** The metre migration changes what "set scale" means. It must re-map the plan image instead of the geometry.
+
+### F9. Walls
+- **Tools:**
+  - Draw by dragging or by clicking point to point (run).
+  - 15° angle steps.
+  - Snapping to wall ends, points along walls and line-ups, with guides.
+  - Trace from the drawing.
+  - Room rectangle.
+  - Move, with joined walls following.
+  - Split.
+  - Thickness presets.
+  - Exact length.
+  - Delete.
+- **Files:** `editor.ts`, `main.ts` (inspector).
+- **Status:**
+  - ✅ verified: draw, undo, redo, trace.
+  - ✅ manual: run, room, move, split, guides.
+- **Limits:**
+  - Straight walls only.
+  - No wall height per wall.
+  - No multi-select.
+- **Risk:** **H.** This is the core of Phase 1.
+
+### F10. Doors and windows
+- **Doors:** single, double, sliding or open; hinge and swing flip (X / Shift+X); head height.
+- **Windows:** casement, sliding, fixed or louvre; sill and head heights.
+- **Both:** width presets, drag-resize, swing symbols on the plan.
+- **Files:** `editor.ts`, `main.ts`, `types.ts`, `viewer.ts`.
+- **Status:** ✅ verified: add a door and a window. ✅ manual: types, flip, resize, 3D types.
+- **Risk:** M.
+
+### F11. Rooms and names
+- **Implementation:** rooms are found by flood fill; labels give name and type; open-plan spaces take "Main + second" names.
+- **Files:** `rooms.ts`, `editor.ts`, `main.ts`.
+- **Status:** ✅ verified (label tool).
+- **Limits:** room IDs aren't stable, and rooms aren't stored.
+- **Risk:** **H.** The canonical model must store rooms with stable IDs.
+
+### F12. Main entrance
+- **Implementation:** exterior doors are found as candidates; the user picks one; the widest is suggested.
+- **Files:** `rooms.ts`, `editor.ts`, `main.ts`, `viewer.ts`.
+- **Status:** ✅ verified (candidates offered).
+- **Risk:** M.
+
+### F13. Undo / redo
+- **Implementation:** whole-model JSON snapshots, 100 deep.
+- **Files:** `main.ts`.
+- **Status:** ✅ verified.
+- **Risk:** **H.** To be replaced by commands; the behaviour must stay the same.
+
+### F14. Pan, zoom, pinch, fit
+- **Files:** `editor.ts`.
+- **Status:** ✅ manual (mouse); ❓ pinch.
+- **Risk:** L.
+
+### F15. Keyboard shortcuts
+- **Shortcuts:**
+
+  | Keys | Action |
+  |---|---|
+  | V / W / T / R / D / N / L / S / H / E | Tools |
+  | F | Fit |
+  | X, Shift+X | Flip door swing / hinge |
+  | Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | Undo / redo |
+  | Delete | Delete selection |
+  | Esc | Cancel or end the current action |
+  | W A S D, Shift | Move in walk mode, faster with Shift |
+- **Files:** `main.ts`, `viewer.ts`.
+- **Status:** ✅ partly verified (S, W, T, D, N, L, Ctrl+Z, Ctrl+Shift+Z).
+- **Risk:** M. W is both "Wall" in the editor and "forward" in walk mode; it's kept separate today by context.
+
+## 3D studio
+
+### F16. 3D build
+- **Builds:**
+  - Walls with openings and the door/window types.
+  - Floors by room type and red wall caps.
+  - The entrance: landing, canopy and light strip.
+  - Room labels.
+- **Files:** `viewer.ts`.
+- **Status:** ✅ verified.
+- **Limits:** a full rebuild per change, measured at 6–24 ms.
+- **Risk:** **H.** Phase 1 moves editing into 3D.
+
+### F17. Orbit, turntable, walk-through with collision, touch pad
+- **Files:** `viewer.ts`.
+- **Status:**
+  - ✅ verified: walk on/off, collision solids.
+  - ✅ manual, earlier session: you can't walk through walls, and you can pass through doorways.
+- **Risk:** M.
+
+### F18. Roof styles: none, flat, gable, hip, shed
+- **Files:** `roof.ts`, `viewer.ts`.
+- **Status:** ✅ verified (all switch, no errors); ✅ manual (renders checked on A-101).
+- **Limits:**
+  - Not stored in the project.
+  - Rectangle decomposition only.
+  - No custom roofs.
+- **Risk:** M.
+
+### F19. Furniture (auto-laid-out)
+- **Implementation:** boxes laid out per room type; zones are split in open-plan spaces; door swings and windows kept clear.
+- **Files:** `viewer.ts`.
+- **Status:** ✅ manual (A-101 top view).
+- **Limits:** not objects. They can't be selected, moved or persisted, and there are no real models.
+- **Risk:** **H.** Phase 1/3 turns these into placed, stored objects.
+
+### F20. Labels, drawing underlay, wall height, full screen
+- **Files:** `viewer.ts`, `main.ts`.
+- **Status:** ✅ manual; ❓ full screen.
+- **Risk:** L.
+
+## Output and persistence
+
+### F21. Snapshot PNG
+- **Status:** ✅ verified (valid PNG).
+- **Risk:** L.
+
+### F22. GLB export (zipped)
+- **Files:** `viewer.ts` (GLTFExporter), `main.ts`, fflate.
+- **Status:** ✅ verified (valid glTF binary).
+- **Limits:** a zip rather than a bare .glb.
+- **Risk:** M.
+
+### F23. Project save / open (`*.ramani.json`, v2)
+- **Status:** ✅ verified (reopens with the same walls).
+- **Risk:** **H.** v3 needs a migration, and v2 files must keep opening.
+
+### F24. Autosave and "Continue your last plan"
+- **Implementation:** localStorage.
+- **Status:** ✅ verified.
+- **Limits:** silently skipped above about 4.5 MB; one slot; nothing for the demo.
+- **Risk:** M.
+
+## Platform
+
+### F25. Status page and footer status dot
+- **Files:** `status.ts`, `status.html`, `api/health.ts`, `main.ts`.
+- **Status:** ✅ verified.
+- **Risk:** L.
+
+### F26. Security headers, privacy, self-hosted OCR
+- **Files:** `vercel.json`, `scripts/copy-ocr.mjs`.
+- **Status:** ✅ verified (the regression runs under the real CSP).
+- **Risk:** M. New assets (GLB furniture, textures) must stay same-origin.
+
+### F27. Phone layout
+- **Status:** ✅ verified (start page); ✅ manual (3D, earlier).
+- **Risk:** M.
+
+### F28. claude.ai artifact build (single file + `ocr/`)
+- **Status:** ❓ published, not verified in the real viewer.
+- **Risk:** L.
