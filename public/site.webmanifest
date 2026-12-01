@@ -1,0 +1,13 @@
+{
+  "name": "Ramani 3D",
+  "short_name": "Ramani 3D",
+  "description": "Turn a floor plan into a 3D model you can walk through.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0b0b",
+  "theme_color": "#0b0b0b",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

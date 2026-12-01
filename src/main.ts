@@ -1,0 +1,860 @@
+import './style.css'
+import { zipSync } from 'fflate'
+import { Editor, type Focus, type Tool } from './editor'
+import { Viewer } from './viewer'
+import { exteriorDoors, findRooms, type ExteriorDoor } from './rooms'
+import { learnPlan } from './learn'
+import { drawSamplePlan } from './sample'
+import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
+import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
+import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, type Room, type RoomType } from './types'
+
+{
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
+    const e = document.createElement(tag)
+    if (cls) e.className = cls
+    if (text) e.textContent = text
+    return e
+  }
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const fmt = (n: number, d = 2) => n.toFixed(d)
+
+  // ------------------------------------------------------------------ state
+  let project: Project = emptyProject()
+  let rooms: Room[] = []
+  let doorsOut: ExteriorDoor[] = []
+  let past: string[] = []
+  let future: string[] = []
+  let lastSnap = ''
+  let step = 1
+  let reached = 1
+  let isDemo = false
+  let analysing = false
+  let aiReady = false
+  let sens = 1
+  const opts = { furniture: true, roof: false, underlay: false, labels: true }
+  type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
+  let stages: Stage[] = []
+
+  const editor = new Editor($('sheet'))
+  let viewer: Viewer | null = null
+
+  // ------------------------------------------------------------------ steps
+  interface StepDef { title: string; lead: string; next: string; focus: Focus; tools: Tool[] }
+  const STEPS: Record<number, StepDef> = {
+    2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
+    3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'pan'] },
+    5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'pan'] },
+    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'pan'] },
+    7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
+  }
+  const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
+    select: { label: 'Select', key: 'V', icon: 'M5 3l14 8-6 1.6L10 19z' },
+    wall: { label: 'Draw wall', key: 'W', icon: 'M4 20 20 4' },
+    door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
+    window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
+    label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
+    scale: { label: 'Measure', key: 'S', icon: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2' },
+    pan: { label: 'Pan', key: 'H', icon: 'M12 3v18M3 12h18' },
+    entrance: { label: 'Pick entrance', key: 'E', icon: 'M4 21h16M7 21V4h10v17M14 12h.01' },
+  }
+
+  function goStep(n: number) {
+    if (n > 1 && !project.image) n = 1
+    if (n === 8 && !hasWebGL()) {
+      alertBox('This browser or device can’t show 3D (WebGL is off or unsupported). Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration.')
+      n = Math.min(7, Math.max(2, reached))
+    }
+    step = n
+    reached = Math.max(reached, n)
+    $('start').hidden = n !== 1
+    $('desk').hidden = n < 2 || n > 7
+    $('studio').hidden = n !== 8
+    for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
+      const s = Number(li.dataset.step)
+      li.classList.toggle('now', s === n)
+      li.classList.toggle('done', s < n || (s <= reached && s !== n))
+      li.classList.toggle('locked', s > reached || (s > 1 && !project.image))
+    }
+    document.querySelector<HTMLLIElement>(`#stepper li[data-step="${n}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' })
+    if (n >= 2 && n <= 7) {
+      const d = STEPS[n]
+      $('stepNum').textContent = String(n).padStart(2, '0')
+      $('stepTitle').textContent = d.title
+      $('stepLead').textContent = d.lead
+      $('next').textContent = d.next
+      editor.setFocus(d.focus)
+      renderTools()
+      selectTool(d.tools[0] ?? 'select', true)
+      editor.sel = null
+      refreshCandidates()
+      editor.render()
+      status('')
+      renderPanel()
+      requestAnimationFrame(() => { editor.fit(); editor.render() })
+    }
+    if (n === 8) openStudio()
+    else if (viewer && viewer.mode === 'walk') viewer.setMode('orbit')
+    if (n !== 8 && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+    persist()
+    window.scrollTo({ top: 0 })
+  }
+  for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
+    li.querySelector('button')!.onclick = () => {
+      const s = Number(li.dataset.step)
+      if (analysing || s > reached || (s > 1 && !project.image)) return
+      goStep(s)
+    }
+  }
+  $('home').onclick = (e) => { e.preventDefault(); if (!analysing) goStep(1) }
+  $('back').onclick = () => { if (!analysing) goStep(Math.max(1, step - 1)) }
+  $('next').onclick = () => { if (!analysing) goStep(step + 1) }
+
+  // ------------------------------------------------------------------ tools
+  function renderTools() {
+    const bar = $('floattools')
+    bar.replaceChildren()
+    for (const t of STEPS[step]?.tools ?? []) {
+      const m = TOOL[t]
+      const b = el('button')
+      b.type = 'button'
+      b.dataset.tool = t
+      b.title = `${m.label} (${m.key})`
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${m.icon}"/></svg>`
+      b.append(el('span', '', m.label))
+      b.onclick = () => selectTool(t)
+      bar.append(b)
+    }
+  }
+  const HINT: Partial<Record<Tool, string>> = {
+    wall: 'Drag to draw a wall. It stays straight across or down unless you hold Shift; ends snap to other walls.',
+    door: 'Click a wall to put a door there, then drag it along the wall.',
+    window: 'Click a wall to put a window there, then drag it along the wall.',
+    label: 'Click inside a space to name it.',
+    scale: 'Click both ends of a dimension you know, then type its length.',
+    pan: 'Drag to move the drawing. Scroll or pinch to zoom.',
+  }
+  function selectTool(t: Tool, quiet = false) {
+    editor.setTool(t)
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#floattools button')) b.classList.toggle('on', b.dataset.tool === t)
+    if (!quiet && HINT[t]) status(HINT[t]!)
+  }
+
+  // ------------------------------------------------------------------ status
+  function status(text: string, o: { warn?: boolean; strong?: string; actions?: { label: string; fn: () => void }[] } = {}) {
+    const box = step === 8 ? $('hudStatus') : $('status')
+    box.textContent = ''
+    box.classList.toggle('warn', !!o.warn)
+    if (!text) return
+    if (o.strong) box.append(el('b', '', o.strong), ' ')
+    box.append(text)
+    for (const a of o.actions ?? []) {
+      const b = el('button', '', a.label)
+      b.type = 'button'
+      b.onclick = a.fn
+      box.append(b)
+    }
+    if (step === 8) {
+      clearTimeout((box as unknown as { _t: number })._t)
+      ;(box as unknown as { _t: number })._t = window.setTimeout(() => (box.textContent = ''), 4500)
+    }
+  }
+
+  // ------------------------------------------------------------------ history
+  const snapOf = () => JSON.stringify({ walls: project.walls, labels: project.labels, scale: project.scale, scaleNote: project.scaleNote, wallHeight: project.wallHeight, entrance: project.entrance })
+  function resetHistory() { past = []; future = []; lastSnap = snapOf() }
+  function commit() {
+    const now = snapOf()
+    if (now !== lastSnap) {
+      past.push(lastSnap)
+      if (past.length > 100) past.shift()
+      future = []
+      lastSnap = now
+    }
+    refresh()
+    persist()
+  }
+  function restore(s: string) { Object.assign(project, JSON.parse(s)); lastSnap = s; editor.sel = null; refresh(); persist() }
+  function undo() { if (past.length) { future.push(snapOf()); restore(past.pop()!) } }
+  function redo() { if (future.length) { past.push(snapOf()); restore(future.pop()!) } }
+
+  function refreshCandidates() {
+    doorsOut = exteriorDoors(project)
+    const e = project.entrance
+    if (e && !project.walls.some((w) => w.id === e.wallId && w.openings.some((o) => o.id === e.openingId && o.kind === 'door'))) project.entrance = null
+    editor.candidates = new Set(doorsOut.map((d) => d.openingId))
+    editor.entranceId = project.entrance?.openingId ?? null
+  }
+  function refresh() {
+    rooms = findRooms(project)
+    refreshCandidates()
+    editor.setProject(project, rooms)
+    ;($('undo') as HTMLButtonElement).disabled = !past.length
+    ;($('redo') as HTMLButtonElement).disabled = !future.length
+    if (step >= 2 && step <= 7) renderPanel()
+    if (step === 8) buildModel(false)
+  }
+  let liveT = 0
+  editor.onChange = (k) => {
+    if (k === 'commit') return commit()
+    editor.render()
+    if (liveT) return
+    liveT = window.setTimeout(() => { liveT = 0; rooms = findRooms(project); editor.setProject(project, rooms) }, 90)
+  }
+  editor.onSelect = () => renderPanel()
+  editor.onPickEntrance = (wallId, openingId) => {
+    project.entrance = { wallId, openingId }
+    commit()
+    status('Main entrance set.', { strong: 'Entrance:' })
+  }
+
+  // ------------------------------------------------------------------ persistence (this browser only)
+  function persist() {
+    try {
+      if (!project.image || isDemo) return
+      const s = JSON.stringify({ project, step: Math.min(Math.max(step, 3), 7) })
+      if (s.length < 4.5e6) localStorage.setItem('ramani3d.v2', s)
+    } catch { /* storage unavailable */ }
+  }
+  function savedPlan(): { project: Project; step: number } | null {
+    try {
+      const s = localStorage.getItem('ramani3d.v2')
+      const d = s ? JSON.parse(s) : null
+      return d?.project?.image && Array.isArray(d.project.walls) ? d : null
+    } catch { return null }
+  }
+  $('resume').hidden = !savedPlan()
+  $('resume').onclick = () => {
+    const d = savedPlan()
+    if (!d) return
+    isDemo = false
+    project = { ...emptyProject(), ...d.project }
+    stages = []
+    resetHistory()
+    reached = 7
+    refresh()
+    editor.setProject(project, rooms, true)
+    goStep(d.step || 3)
+  }
+
+  // ------------------------------------------------------------------ step 1: upload
+  const drop = $('dropzone')
+  $('file').onchange = (e) => {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    ;(e.target as HTMLInputElement).value = ''
+    if (f) void openPlan(f)
+  }
+  let depth = 0
+  window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { depth++; drop.classList.add('over') } })
+  window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('over') })
+  window.addEventListener('dragover', (e) => e.preventDefault())
+  window.addEventListener('drop', (e) => {
+    e.preventDefault()
+    depth = 0
+    drop.classList.remove('over')
+    const f = e.dataTransfer?.files?.[0]
+    if (f && !analysing) void openPlan(f)
+  })
+  $('demo').onclick = () => void loadDemo()
+  $('openJson').onchange = async (e) => {
+    const input = e.target as HTMLInputElement
+    const f = input.files?.[0]
+    input.value = ''
+    if (!f) return
+    try {
+      const data = JSON.parse(await f.text())
+      const p = data?.project as Project
+      if (!p || !Array.isArray(p.walls) || typeof p.scale !== 'number' || !p.image) throw new Error('bad')
+      isDemo = false
+      project = { ...emptyProject(), ...p }
+      stages = []
+      resetHistory()
+      reached = 7
+      refresh()
+      editor.setProject(project, rooms, true)
+      goStep(3)
+      status('Project opened. Step through to check it, or jump to the 3D model.', { strong: project.name })
+    } catch {
+      alertBox('That isn’t a Ramani 3D project file.')
+    }
+  }
+  function alertBox(msg: string) {
+    const m = el('div', 'modal')
+    const c = el('div', 'sheet-card')
+    const row = el('div', 'row')
+    const ok = el('button', 'btn-red', 'OK')
+    ok.onclick = () => m.remove()
+    row.append(ok)
+    c.append(el('p', '', msg), row)
+    m.append(c)
+    document.body.append(m)
+    ok.focus()
+  }
+
+  async function loadDemo() {
+    const s = drawSamplePlan()
+    isDemo = true
+    project = { ...emptyProject(), name: 'Demo house', image: s.canvas.toDataURL('image/png'), imgW: s.canvas.width, imgH: s.canvas.height, scale: s.scale, scaleNote: 'From the 14.00 m dimension on the drawing', labels: s.labels }
+    await analyse(s.canvas)
+  }
+
+  async function openPlan(file: File) {
+    isDemo = false
+    project = { ...emptyProject(), name: file.name.replace(/\.[^.]+$/, '') || 'Plan' }
+    try {
+      const pl = await loadPlanFile(file)
+      project = { ...project, name: pl.name, image: pl.dataUrl, imgW: pl.w, imgH: pl.h }
+      const img = await loadImage(pl.dataUrl)
+      await analyse(img, pl.pages)
+    } catch (e) {
+      goStep(1)
+      alertBox(`That file couldn’t be opened. ${(e as Error)?.message ?? ''}`)
+    }
+  }
+
+  // ------------------------------------------------------------------ step 2: analyse ("learn the plan")
+  async function analyse(src: HTMLCanvasElement | HTMLImageElement, pages?: number) {
+    analysing = true
+    reached = 2
+    project.walls = []
+    project.entrance = null
+    rooms = []
+    stages = [
+      { id: 'read', label: 'Reading the drawing', state: 'wait', detail: '' },
+      { id: 'walls', label: 'Learning the walls', state: 'wait', detail: '' },
+      { id: 'open', label: 'Finding doors and windows', state: 'wait', detail: '' },
+      { id: 'rooms', label: 'Finding rooms', state: 'wait', detail: '' },
+      { id: 'ai', label: 'Reading room names and dimensions', state: 'wait', detail: '' },
+      { id: 'scale', label: 'Setting the scale', state: 'wait', detail: '' },
+      { id: 'entry', label: 'Looking for the entrance', state: 'wait', detail: '' },
+    ]
+    goStep(2)
+    editor.setProject(project, [], true)
+    editor.setScanning(true)
+    ;($('next') as HTMLButtonElement).disabled = true
+    ;($('back') as HTMLButtonElement).disabled = true
+    const t0 = performance.now()
+    const set = (id: string, state: Stage['state'], detail = '') => {
+      const s = stages.find((x) => x.id === id)!
+      s.state = state
+      if (detail) s.detail = detail
+      renderPanel()
+    }
+    try {
+      set('read', 'run')
+      await pause(350)
+      set('read', 'done', `${project.imgW} × ${project.imgH} px${pages && pages > 1 ? ` · page 1 of ${pages}` : ''}`)
+
+      set('walls', 'run')
+      await pause(250)
+      const learned = learnPlan(src, project)
+      sens = learned.sensitivity
+      project.walls = learned.walls
+      if (!isDemo) { project.scale = learned.scaleGuess; project.scaleNote = 'Estimated from wall thickness (about 20 cm walls)' }
+      rooms = findRooms(project)
+      editor.setProject(project, rooms)
+      set('walls', learned.walls.length ? 'done' : 'skip', learned.walls.length
+        ? `${learned.walls.length} walls · ${learned.style === 'double' ? 'double-line' : 'solid'} style · tried ${learned.tried} readings, kept the one that closes the most rooms`
+        : 'No walls found — you can draw them in step 4')
+      await pause(300)
+
+      set('open', 'run')
+      await pause(250)
+      const ops = project.walls.flatMap((w) => w.openings)
+      set('open', 'done', `${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`)
+
+      set('rooms', 'run')
+      await pause(250)
+      rooms = findRooms(project)
+      editor.setProject(project, rooms)
+      set('rooms', rooms.length ? 'done' : 'skip', rooms.length ? `${rooms.length} closed spaces` : 'No closed rooms yet — close gaps in step 4')
+
+      let fromClaude = false
+      if (isDemo) set('ai', 'skip', 'Names are already on the demo drawing')
+      else if (aiReady && ($('useAi') as HTMLInputElement).checked) {
+        set('ai', 'run', 'Claude is reading the drawing… up to a minute')
+        try {
+          const res = await claudeRead(project.walls.length < 4)
+          fromClaude = res.dimension
+          set('ai', 'done', res.summary || 'Nothing readable found')
+        } catch (e) {
+          set('ai', 'skip', aiErrorText((e as { code?: string })?.code))
+        }
+      } else set('ai', 'skip', aiReady ? 'Off — you’ll name rooms in step 6' : 'Not available here — you’ll name rooms in step 6')
+
+      set('scale', 'run')
+      await pause(250)
+      set('scale', 'done', `1 m = ${fmt(1 / project.scale, 1)} px · ${isDemo ? 'from the 14.00 m dimension' : fromClaude ? 'from a dimension Claude read' : 'estimated, please check'}`)
+
+      set('entry', 'run')
+      await pause(250)
+      rooms = findRooms(project)
+      doorsOut = exteriorDoors(project)
+      if (doorsOut.length) {
+        const pick = [...doorsOut].sort((a, b) => b.width - a.width || b.c.y - a.c.y)[0]
+        project.entrance = { wallId: pick.wallId, openingId: pick.openingId }
+        set('entry', 'done', `${doorsOut.length} outside door${doorsOut.length > 1 ? 's' : ''} · suggested the one on the ${sideOf(pick.out)} side`)
+      } else set('entry', 'skip', 'No outside door found — add one in step 5')
+    } finally {
+      analysing = false
+      editor.setScanning(false)
+      resetHistory()
+      refresh()
+      ;($('next') as HTMLButtonElement).disabled = false
+      ;($('back') as HTMLButtonElement).disabled = false
+      renderPanel()
+      status(`Done in ${fmt((performance.now() - t0) / 1000, 1)} s. Next, confirm each part.`, { strong: 'Analysis finished.' })
+      persist()
+    }
+  }
+
+  const sideOf = (v: { x: number; y: number }) => (Math.abs(v.x) > Math.abs(v.y) ? (v.x > 0 ? 'east' : 'west') : v.y > 0 ? 'south' : 'north')
+
+  let aiCtl: AbortController | null = null
+  async function claudeRead(wantWalls: boolean) {
+    aiCtl = new AbortController()
+    try {
+      const blob = await dataUrlToBlob(project.image!)
+      const res = await readPlanWithClaude(blob, project.imgW, project.imgH, wantWalls, aiCtl.signal)
+      const W = project.imgW, H = project.imgH
+      const parts: string[] = []
+      let dimension = false
+      if (res.dimension) {
+        const px = Math.hypot((res.dimension.x2 - res.dimension.x1) * W, (res.dimension.y2 - res.dimension.y1) * H)
+        if (px > 20) {
+          project.scale = res.dimension.metres / px
+          project.scaleNote = `Claude read a ${fmt(res.dimension.metres)} m dimension — check it`
+          parts.push(`a ${fmt(res.dimension.metres)} m dimension`)
+          dimension = true
+        }
+      }
+      if (res.rooms.length) {
+        project.labels = res.rooms.map((r) => ({ id: uid('l'), name: r.name, type: r.type, p: { x: r.x * W, y: r.y * H } }))
+        parts.push(`${res.rooms.length} room names`)
+      }
+      if (wantWalls && res.walls.length) {
+        project.walls = res.walls.map((q) => ({ id: uid('w'), a: { x: q.x1 * W, y: q.y1 * H }, b: { x: q.x2 * W, y: q.y2 * H }, t: DEFAULTS.wallT / project.scale, openings: [] }))
+        parts.push(`${res.walls.length} rough walls`)
+      }
+      rooms = findRooms(project)
+      editor.setProject(project, rooms)
+      return { dimension, summary: parts.length ? `Read ${parts.join(' and ')}${res.notes ? ` · ${res.notes}` : ''}` : '' }
+    } finally {
+      aiCtl = null
+    }
+  }
+
+  // ------------------------------------------------------------------ panel
+  function fig(label: string, value: string) {
+    const d = el('div', 'fig')
+    d.append(el('small', '', label), el('b', '', value))
+    return d
+  }
+  function renderPanel() {
+    const body = $('stepBody')
+    body.replaceChildren()
+    const ops = project.walls.flatMap((w) => w.openings)
+    const doors = ops.filter((o) => o.kind === 'door').length, wins = ops.filter((o) => o.kind === 'window').length
+    const area = rooms.reduce((a, r) => a + r.area, 0)
+    switch (step) {
+      case 2: {
+        const ul = el('ul', 'checks')
+        for (const s of stages) {
+          const li = el('li', s.state)
+          const dot = el('i', 'dot')
+          const t = el('div')
+          t.append(el('b', '', s.label))
+          if (s.detail) t.append(el('span', '', s.detail))
+          li.append(dot, t)
+          ul.append(li)
+        }
+        body.append(ul)
+        if (!analysing && stages.length) {
+          const figs = el('div', 'figs')
+          figs.append(fig('Walls', String(project.walls.length)), fig('Doors · windows', `${doors} · ${wins}`), fig('Rooms', String(rooms.length)))
+          body.append(figs)
+        }
+        if (analysing && aiCtl) {
+          const b = el('button', 'btn-line sm', 'Skip the Claude reading')
+          b.onclick = () => aiCtl?.abort()
+          body.append(b)
+        }
+        break
+      }
+      case 3: {
+        const r = el('div', 'big-read')
+        r.append(el('small', '', 'Scale'), el('b', '', `1 m = ${fmt(1 / project.scale, 1)} px`), el('span', '', project.scaleNote))
+        body.append(r)
+        const big = rooms[0]
+        if (big) {
+          const p = el('p', 'hint')
+          p.append('Sanity check: the largest room, ', el('b', '', big.name), `, measures ${fmt((big.bbox.x1 - big.bbox.x0) * project.scale, 1)} × ${fmt((big.bbox.y1 - big.bbox.y0) * project.scale, 1)} m, and the whole plan has ${fmt(area, 0)} m² of floor. If that looks wrong, measure a known length.`)
+          body.append(p)
+        }
+        const act = el('div', 'actions')
+        const m = el('button', 'btn-red sm', 'Measure a known length')
+        m.onclick = () => selectTool('scale')
+        act.append(m)
+        if (aiReady && !isDemo) {
+          const c = el('button', 'btn-line sm', 'Ask Claude to read a dimension')
+          c.onclick = async () => {
+            c.disabled = true
+            status('Claude is reading the drawing…')
+            try {
+              const r2 = await claudeRead(false)
+              commit()
+              status(r2.dimension ? 'Scale updated from the drawing. Check it.' : 'Claude couldn’t read a dimension. Measure one instead.', { warn: !r2.dimension })
+            } catch (e) { status(aiErrorText((e as { code?: string })?.code), { warn: true }) }
+          }
+          act.append(c)
+        }
+        body.append(act)
+        body.append(el('p', 'hint', 'Tip: an overall dimension along the outside of the building gives the most accurate scale.'))
+        break
+      }
+      case 4: {
+        const figs = el('div', 'figs')
+        const total = project.walls.reduce((a, w) => a + len(w), 0) * project.scale
+        figs.append(fig('Walls', String(project.walls.length)), fig('Wall length', `${fmt(total, 0)} m`), fig('Closed rooms', String(rooms.length)))
+        body.append(figs)
+        const p = el('p', 'hint')
+        p.append(el('b', '', 'Missing wall? '), 'Choose Draw wall and drag along it. ', el('b', '', 'Extra wall? '), 'Select it and press Delete. ', el('b', '', 'Gap in a wall? '), 'Drag a wall end onto the next wall so the room closes.')
+        body.append(p)
+        const row = el('div', 'sens-row')
+        const lab = el('label', 'sens-row', 'Sensitivity ')
+        const rng = document.createElement('input')
+        rng.type = 'range'; rng.min = '0.6'; rng.max = '1.5'; rng.step = '0.05'; rng.value = String(sens)
+        lab.append(rng)
+        const again = el('button', 'btn-line sm', 'Detect again')
+        again.onclick = async () => {
+          sens = parseFloat(rng.value)
+          const { detectWalls } = await import('./detect')
+          const img = await loadImage(project.image!)
+          project.walls = detectWalls(img, { sensitivity: sens, style: 'auto' }).walls
+          editor.sel = null
+          commit()
+          status('Walls detected again. Undo brings your edits back.', { strong: 'Done:' })
+        }
+        row.append(lab, again)
+        body.append(row)
+        break
+      }
+      case 5: {
+        const figs = el('div', 'figs')
+        figs.append(fig('Doors', String(doors)), fig('Windows', String(wins)), fig('Outside doors', String(doorsOut.length)))
+        body.append(figs)
+        const p = el('p', 'hint')
+        p.append('Click a door or window to change its type or width, or drag it along its wall. Use ', el('b', '', 'Add door'), ' and ', el('b', '', 'Add window'), ' and click on a wall for anything that was missed.')
+        body.append(p)
+        break
+      }
+      case 6: {
+        const list = el('div', 'cards')
+        if (!rooms.length) body.append(el('p', 'hint', 'No closed rooms yet. Go back to Walls and close the gaps.'))
+        for (const r of rooms) {
+          const c = el('div', 'card')
+          c.style.setProperty('--c', roomColor(r.type))
+          if (editor.sel?.kind === 'room' && editor.sel.id === r.id) c.classList.add('on')
+          const top = el('div', 'top')
+          top.append(el('b', '', r.name), el('em', '', `${fmt(r.area, 1)} m²`))
+          const row = el('div', 'row')
+          const name = document.createElement('input')
+          name.type = 'text'
+          name.value = r.name
+          name.maxLength = 40
+          name.setAttribute('aria-label', 'Room name')
+          name.onchange = () => { labelFor(r).name = name.value.trim() || 'Room'; commit() }
+          const type = typeSelect(r.type, (t) => { labelFor(r).type = t; commit() })
+          type.setAttribute('aria-label', 'Room type')
+          row.append(name, type)
+          c.append(top, row)
+          c.onclick = (e) => { if ((e.target as HTMLElement).closest('input,select')) return; editor.select({ kind: 'room', id: r.id }) }
+          list.append(c)
+        }
+        body.append(list)
+        const unnamed = rooms.filter((r) => !r.labelId).length
+        if (unnamed) body.append(el('p', 'hint', `${unnamed} space${unnamed > 1 ? 's have' : ' has'} no name yet. Name them here, or use Name a space on the plan.`))
+        break
+      }
+      case 7: {
+        if (!doorsOut.length) {
+          body.append(el('p', 'hint', 'No door on an outside wall was found, so there’s nothing to pick. Add a door on an outside wall, or build without an entrance.'))
+          const b = el('button', 'btn-line sm', 'Go to doors & windows')
+          b.onclick = () => goStep(5)
+          body.append(b)
+        }
+        const list = el('div', 'cards')
+        doorsOut.forEach((d, i) => {
+          const c = el('button', 'card choice')
+          ;(c as HTMLButtonElement).type = 'button'
+          if (project.entrance?.openingId === d.openingId) c.classList.add('on')
+          const t = el('div')
+          t.append(el('b', '', `Door ${i + 1} · ${fmt(d.width * project.scale)} m wide`), el('span', '', `On the ${sideOf(d.out)} side${roomBehind(d) ? `, into the ${roomBehind(d)}` : ''}`))
+          c.append(el('i', 'radio'), t)
+          c.onclick = () => editor.onPickEntrance(d.wallId, d.openingId)
+          list.append(c)
+        })
+        body.append(list)
+        if (doorsOut.length) body.append(el('p', 'hint', 'Click a door on the plan or in the list. The model shows a landing and canopy there, and the walk-through starts outside it.'))
+        $('next').textContent = doorsOut.length && !project.entrance ? 'Build without an entrance' : STEPS[7].next
+        break
+      }
+    }
+    renderInspector()
+  }
+
+  function roomBehind(d: ExteriorDoor) {
+    const s = project.scale
+    const q = { x: d.c.x - d.out.x * (0.6 / s), y: d.c.y - d.out.y * (0.6 / s) }
+    const r = rooms.find((r) => r.rects.some((k) => q.x >= k.x && q.x <= k.x + k.w && q.y >= k.y && q.y <= k.y + k.h))
+    return r?.name.toLowerCase() ?? ''
+  }
+
+  function labelFor(r: Room) {
+    let l = project.labels.find((x) => x.id === r.labelId)
+    if (!l) { l = { id: uid('l'), p: { ...r.centroid }, name: r.name, type: r.type }; project.labels.push(l) }
+    return l
+  }
+  function typeSelect(v: RoomType, onSet: (t: RoomType) => void) {
+    const s = document.createElement('select')
+    for (const t of ROOM_TYPES) { const o = document.createElement('option'); o.value = t.id; o.textContent = t.label; s.append(o) }
+    s.value = v
+    s.onchange = () => onSet(s.value as RoomType)
+    return s
+  }
+  function numInput(v: number, step_: number, onSet: (n: number) => void) {
+    const i = document.createElement('input')
+    i.type = 'number'; i.step = String(step_); i.min = '0'; i.inputMode = 'decimal'; i.value = v.toFixed(2)
+    i.onchange = () => { const n = parseFloat(i.value); if (n > 0) onSet(n) }
+    return i
+  }
+  const field = (label: string, e: HTMLElement) => { const l = el('label', '', label); l.append(e); return l }
+  const kv = (k: string, v: string) => { const d = el('div', 'kv'); d.append(el('span', '', k), el('b', '', v)); return d }
+  const del = (label: string, fn: () => void) => { const b = el('button', 'btn-line sm danger', label); b.onclick = fn; return b }
+  const title = (t: string, color?: string) => { const h = el('h3'); if (color) { const c = el('i', 'chip'); c.style.background = color; h.append(c) } h.append(t); return h }
+
+  function renderInspector() {
+    const box = $('inspect')
+    box.replaceChildren()
+    const s = editor.sel
+    if (!s || step === 2 || step === 3 || step === 7) return
+    const sc = project.scale
+    if (s.kind === 'wall') {
+      const w = project.walls.find((x) => x.id === s.id)
+      if (!w) return
+      box.append(title('Selected wall'), kv('Length', `${fmt(len(w) * sc)} m`), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), del('Delete wall', deleteSel))
+    } else if (s.kind === 'opening') {
+      const w = project.walls.find((x) => x.id === s.wallId)
+      const o = w?.openings.find((x) => x.id === s.id)
+      if (!w || !o) return
+      const k = document.createElement('select')
+      for (const v of ['door', 'window']) { const op = document.createElement('option'); op.value = v; op.textContent = v === 'door' ? 'Door' : 'Window'; k.append(op) }
+      k.value = o.kind
+      k.onchange = () => { o.kind = k.value as 'door' | 'window'; commit() }
+      box.append(
+        title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'),
+        field('Type', k),
+        field('Width (m)', numInput(o.w * sc, 0.05, (n) => { o.w = Math.min(len(w), n / sc); o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at)); commit() })),
+        del(`Delete ${o.kind}`, deleteSel),
+      )
+    } else if (s.kind === 'label' && step !== 6) {
+      const l = project.labels.find((x) => x.id === s.id)
+      if (!l) return
+      box.append(title('Room name', roomColor(l.type)), kv('Name', l.name), del('Remove name', deleteSel))
+    } else if (s.kind === 'label') {
+      const l = project.labels.find((x) => x.id === s.id)
+      if (!l) return
+      const name = document.createElement('input')
+      name.type = 'text'; name.value = l.name; name.maxLength = 40
+      name.onchange = () => { l.name = name.value.trim() || 'Room'; commit() }
+      box.append(title('Name this space', roomColor(l.type)), field('Name', name), field('Type', typeSelect(l.type, (t) => { l.type = t; commit() })), del('Remove name', deleteSel))
+      requestAnimationFrame(() => { name.focus(); name.select() })
+    }
+  }
+
+  function deleteSel() {
+    const s = editor.sel
+    if (!s) return
+    if (s.kind === 'wall') project.walls = project.walls.filter((w) => w.id !== s.id)
+    else if (s.kind === 'opening') { const w = project.walls.find((x) => x.id === s.wallId); if (w) w.openings = w.openings.filter((o) => o.id !== s.id) }
+    else if (s.kind === 'label') project.labels = project.labels.filter((l) => l.id !== s.id)
+    else return
+    editor.sel = null
+    commit()
+  }
+
+  // scale picked on the plan
+  editor.onScalePicked = (px) => {
+    const m = el('div', 'modal')
+    const f = el('form', 'sheet-card')
+    const inp = document.createElement('input')
+    inp.type = 'number'; inp.step = '0.01'; inp.min = '0.1'; inp.inputMode = 'decimal'
+    inp.value = (px * project.scale).toFixed(2)
+    inp.setAttribute('aria-label', 'Length in metres')
+    const row = el('div', 'row')
+    const cancel = el('button', 'btn-line sm', 'Cancel') as HTMLButtonElement
+    cancel.type = 'button'
+    const ok = el('button', 'btn-red sm', 'Set scale') as HTMLButtonElement
+    ok.type = 'submit'
+    row.append(cancel, ok)
+    f.append(el('h2', '', 'How long is that line?'), el('p', 'mute', 'Type the real length of the line you picked, in metres.'), inp, row)
+    m.append(f)
+    document.body.append(m)
+    inp.focus(); inp.select()
+    const close = () => m.remove()
+    cancel.onclick = close
+    m.onclick = (e) => { if (e.target === m) close() }
+    f.onsubmit = (e) => {
+      e.preventDefault()
+      const v = parseFloat(inp.value)
+      if (!(v > 0)) return
+      project.scale = v / px
+      project.scaleNote = `Measured: a ${fmt(v)} m length on the drawing`
+      close()
+      commit()
+      status('Room sizes and the model are now to scale.', { strong: 'Scale set.' })
+    }
+  }
+
+  // ------------------------------------------------------------------ plan controls
+  $('undo').onclick = undo
+  $('redo').onclick = redo
+  $('fit').onclick = () => { editor.fit(); editor.render() }
+  $('zin').onclick = () => { editor.zoomBy(1.25); editor.render() }
+  $('zout').onclick = () => { editor.zoomBy(0.8); editor.render() }
+  $('opacity').oninput = (e) => editor.setPlanOpacity(parseFloat((e.target as HTMLInputElement).value))
+
+  // ------------------------------------------------------------------ step 8: studio
+  let hudWired = false
+  function buildModel(frame: boolean) {
+    if (!viewer) return
+    const d = doorsOut.find((x) => x.openingId === project.entrance?.openingId)
+    viewer.build(project, rooms, { ...opts, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null }, frame)
+    const ops = project.walls.flatMap((w) => w.openings)
+    $('projTitle').textContent = project.name
+    $('projStats').textContent = `${fmt(rooms.reduce((a, r) => a + r.area, 0), 0)} m² · ${rooms.length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
+  }
+  function openStudio() {
+    if (!viewer) {
+      try {
+        viewer = new Viewer($('model'))
+      } catch (e) {
+        console.error(e)
+        alertBox('The 3D view couldn’t start on this device. Try another browser, or close other tabs using 3D.')
+        goStep(7)
+        return
+      }
+    }
+    if (!hudWired) wireHud()
+    rooms = findRooms(project)
+    refreshCandidates()
+    requestAnimationFrame(() => { viewer!.resize(); buildModel(true) })
+    status(project.entrance ? 'Press Walk in to start at the front door.' : 'Press Walk in to explore inside.')
+  }
+  function wireHud() {
+    hudWired = true
+    const v = viewer!
+    const coarse = matchMedia('(pointer: coarse)').matches
+    v.onModeChange = (m) => {
+      $('orbit').classList.toggle('on', m === 'orbit')
+      $('walk').classList.toggle('on', m === 'walk')
+      $('walkHint').hidden = m !== 'walk' || coarse
+      $('pad').hidden = m !== 'walk' || !(coarse || innerWidth < 860)
+    }
+    $('orbit').onclick = () => v.setMode('orbit')
+    $('walk').onclick = () => v.setMode('walk')
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#pad [data-k]')) {
+      const k = b.dataset.k as keyof typeof v.walkInput
+      const on = (e: PointerEvent) => { e.preventDefault(); v.walkInput[k] = 1 }
+      const off = () => { v.walkInput[k] = 0 }
+      b.addEventListener('pointerdown', on)
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off)
+    }
+    const toggles: [string, 'furniture' | 'labels' | 'underlay' | 'roof'][] = [['tFurn', 'furniture'], ['tLabels', 'labels'], ['tUnder', 'underlay'], ['tRoof', 'roof']]
+    for (const [id, key] of toggles) $(id).onchange = (e) => { opts[key] = (e.target as HTMLInputElement).checked; buildModel(false) }
+    $('tTurn').onchange = (e) => { v.turntable = (e.target as HTMLInputElement).checked }
+    ;($('height') as HTMLSelectElement).value = String(project.wallHeight)
+    $('height').onchange = (e) => { project.wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit() }
+    $('editPlan').onclick = () => goStep(7)
+    $('fs').onclick = () => {
+      const s = $('studio')
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+      else s.requestFullscreen?.().catch(() => status('Full screen isn’t allowed in this view.'))
+    }
+    const slug = () => project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan'
+    const said = (r: string, what: string) => status(r === 'saved' ? `${what} ready.` : r === 'declined' ? 'Download cancelled.' : 'The download didn’t go through.')
+    $('snap').onclick = async () => { const b = await v.snapshot(); if (b) said(await saveFile(`${slug()}-3d.png`, b), 'Snapshot') }
+    $('glb').onclick = async () => {
+      status('Packing the 3D file…')
+      try {
+        const buf = await v.exportGLB()
+        const zip = zipSync({ [`${slug()}.glb`]: new Uint8Array(buf) })
+        said(await saveFile(`${slug()}-3d-model.zip`, new Blob([zip], { type: 'application/zip' })), '3D file (.glb inside the zip)')
+      } catch { status('The 3D file couldn’t be made.') }
+    }
+    $('save').onclick = async () => {
+      const blob = new Blob([JSON.stringify({ app: 'ramani3d', v: 2, project })], { type: 'application/json' })
+      said(await saveFile(`${slug()}.ramani.json`, blob), 'Project file')
+    }
+  }
+
+  // ------------------------------------------------------------------ help
+  $('help').onclick = () => { $('helpDlg').hidden = false; $('helpClose').focus() }
+  $('helpClose').onclick = () => { $('helpDlg').hidden = true }
+  $('helpDlg').onclick = (e) => { if (e.target === $('helpDlg')) $('helpDlg').hidden = true }
+
+  // ------------------------------------------------------------------ keyboard
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target as HTMLElement)?.tagName
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+    if (e.key === 'Escape' && !$('helpDlg').hidden) { $('helpDlg').hidden = true; return }
+    if (step < 2 || step > 7 || analysing) return
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
+    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
+    if (mod) return
+    if (e.key === 'Delete' || e.key === 'Backspace') { if (editor.sel) { e.preventDefault(); deleteSel() } return }
+    if (e.key === 'Escape') { selectTool(STEPS[step].tools[0] ?? 'select'); editor.select(null); return }
+    if (e.key.toLowerCase() === 'f') { editor.fit(); editor.render(); return }
+    const t = (Object.keys(TOOL) as Tool[]).find((k) => TOOL[k].key.toLowerCase() === e.key.toLowerCase())
+    if (t && STEPS[step].tools.includes(t)) selectTool(t)
+  })
+
+  // ------------------------------------------------------------------ Claude availability
+  aiMode().then((m) => {
+    aiReady = !!m
+    $('aiOpt').hidden = !m
+    if (step >= 2 && step <= 7) renderPanel()
+  })
+
+  goStep(1)
+  ;(window as unknown as { ramani: unknown }).ramani = { get project() { return project }, get rooms() { return rooms }, get viewer() { return viewer }, editor, goStep }
+}
+
+function hasWebGL() {
+  try {
+    const c = document.createElement('canvas')
+    return !!(c.getContext('webgl2') || c.getContext('webgl'))
+  } catch {
+    return false
+  }
+}
+
+// Last-resort error reporting: show a small notice instead of failing silently.
+let lastErr = 0
+function reportError(err: unknown) {
+  console.error(err)
+  const msg = String((err as Error)?.message ?? err ?? '')
+  if (/AbortError|ResizeObserver loop|cancelled/i.test(msg) || Date.now() - lastErr < 4000) return
+  lastErr = Date.now()
+  const t = document.createElement('div')
+  t.className = 'err-toast'
+  t.setAttribute('role', 'alert')
+  t.textContent = 'Something went wrong. Your work is saved — if things look off, reload the page.'
+  document.body.append(t)
+  setTimeout(() => t.remove(), 6000)
+}
+window.addEventListener('error', (e) => reportError(e.error ?? e.message))
+window.addEventListener('unhandledrejection', (e) => reportError(e.reason))
