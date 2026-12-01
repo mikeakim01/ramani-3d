@@ -66,13 +66,12 @@ export function wallMask(src: HTMLCanvasElement | HTMLImageElement, opt: DetectO
   }
   const thr = Math.min(200, Math.max(60, otsu(hist, W * H)))
   let ink = new Uint8Array(W * H)
-  let inkCount = 0
-  for (let i = 0; i < W * H; i++) if (gray[i] < thr) { ink[i] = 1; inkCount++ }
+  for (let i = 0; i < W * H; i++) if (gray[i] < thr) ink[i] = 1
 
   // 2. solid or double-line walls?
   let dist = distTo(ink, W, H, 0) // distance to nearest paper pixel
   let halfT = ridgeMode(dist, W, H, 2)
-  let style: 'solid' | 'double' = opt.style === 'auto' ? (halfT.share < 0.04 ? 'double' : 'solid') : opt.style
+  const style: 'solid' | 'double' = opt.style === 'auto' ? (halfT.share < 0.04 ? 'double' : 'solid') : opt.style
   if (style === 'double') {
     const spacing = lineSpacing(ink, W, H)
     const rc = Math.max(2, Math.ceil(spacing / 2) + 1)

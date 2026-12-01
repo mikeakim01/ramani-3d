@@ -9,7 +9,10 @@
     "build": "npm run typecheck && npm run ocr && vite build",
     "build:single": "tsc --noEmit && vite build --mode single",
     "preview": "vite preview",
-    "ocr": "node scripts/copy-ocr.mjs"
+    "ocr": "node scripts/copy-ocr.mjs",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
@@ -19,11 +22,16 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.7",
     "@types/three": "^0.170.0",
+    "eslint": "^9.39.5",
+    "globals": "^15.15.0",
     "typescript": "5.7",
+    "typescript-eslint": "^8.74.0",
     "vite": "^6.4.6",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^3.2.7"
   },
   "engines": {
     "node": ">=20"
