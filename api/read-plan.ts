@@ -90,9 +90,6 @@ export async function POST(req: Request): Promise<Response> {
   if (!key) return fail('not_configured', 503)
   if (!sameOrigin(req)) return fail('forbidden', 403)
 
-  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown'
-  if (limited(ip)) return fail('rate_limited', 429)
-
   const len = Number(req.headers.get('content-length') || 0)
   if (len > MAX_BODY) return fail('too_large', 413)
   let body: {
@@ -128,6 +125,9 @@ export async function POST(req: Request): Promise<Response> {
   } else {
     content.push({ type: 'text', text: readPrompt(w, h) })
   }
+
+  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown'
+  if (limited(ip)) return fail('rate_limited', 429)
 
   let r: Response
   try {

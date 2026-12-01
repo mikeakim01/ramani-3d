@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Status — Ramani 3D</title>
+<meta name="description" content="Live status of Ramani 3D: server, Claude plan reading and browser support." />
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#0b0b0b" />
+<meta name="color-scheme" content="dark light" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,900&display=swap" rel="stylesheet" />
+</head>
+<body class="status-page">
+<header class="appbar">
+  <a class="brand" href="/" aria-label="Ramani 3D, open the app"><span class="bw">RAMANI</span><span class="b3">3D</span></a>
+  <span class="st-crumb">System status</span>
+  <a class="btn-line sm st-open" href="/">Open the app</a>
+</header>
+<main class="st-main">
+  <section class="st-banner" id="banner" data-state="run" aria-live="polite">
+    <span class="st-light" aria-hidden="true"></span>
+    <div>
+      <h1 id="bannerTitle">Checking…</h1>
+      <p id="bannerText">Running the checks below.</p>
+    </div>
+    <button class="btn-red sm" id="again" type="button">Check again</button>
+  </section>
+
+  <section class="st-group">
+    <h2>Service</h2>
+    <ul class="st-list" id="server"></ul>
+  </section>
+
+  <section class="st-group">
+    <h2>This browser</h2>
+    <ul class="st-list" id="browser"></ul>
+  </section>
+
+  <section class="st-group">
+    <h2>Version</h2>
+    <dl class="st-meta" id="meta"></dl>
+  </section>
+
+  <p class="st-foot" id="foot">Checks refresh every minute while this page is open.</p>
+</main>
+<script type="module" src="/src/status.ts"></script>
+</body>
+</html>

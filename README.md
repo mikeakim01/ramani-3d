@@ -49,6 +49,19 @@ The `/api` routes only run on Vercel. For local testing, run `vercel dev`.
 
 Without a key the app still works, but the Claude option is hidden and only the pixel reading runs.
 
+## Status page
+
+Open **/status**, or use **System status** in the app's Help dialog. It checks live:
+
+- **Service:**
+  - Whether the app server responds, and how fast.
+  - Whether the Anthropic key works and the model is available. It confirms this with a free metadata call, cached for 60 s.
+  - Whether the plan-reading endpoint is deployed and accepts requests from the site. It sends an empty request, so no Claude call is made.
+- **This browser:** 3D (WebGL), autosave, PDF reading, image upload, full screen and connection.
+- **Version:** environment, commit, region and model.
+
+The checks refresh every minute while the page is open. For outside monitoring, such as UptimeRobot or Better Stack, poll `GET /api/health` (expects `"ok": true`). `GET /api/health?deep=1` also returns `anthropic.key: "valid"`.
+
 ## Production safeguards
 
 - **Security headers:** strict Content-Security-Policy, HSTS, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy (see `vercel.json`).

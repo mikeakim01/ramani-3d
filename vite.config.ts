@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 
@@ -15,6 +16,10 @@ export default defineConfig(({ mode }) =>
           sourcemap: false,
           chunkSizeWarningLimit: 1500,
           rollupOptions: {
+            input: {
+              main: fileURLToPath(new URL('./index.html', import.meta.url)),
+              status: fileURLToPath(new URL('./status.html', import.meta.url)),
+            },
             output: {
               manualChunks: (id) => (id.includes('node_modules/three') ? 'three' : id.includes('node_modules/pdfjs-dist') ? 'pdfjs' : undefined),
             },
