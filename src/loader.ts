@@ -1,7 +1,6 @@
 import type { Attempt } from './pipeline'
 import type { Project } from './types'
-import { len } from './types'
-import { solidPieces } from './match'
+import { len, solidPieces } from './geometry'
 
 /**
  * Full-screen build screen shown while the plan is read and checked.

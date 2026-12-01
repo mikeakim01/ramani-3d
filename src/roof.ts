@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Level } from './model'
 import type { Room } from './types'
-import { len } from './types'
+import { len, wallBounds } from './geometry'
 
 export type RoofStyle = 'none' | 'flat' | 'gable' | 'hip' | 'shed'
 export const ROOF_STYLES: { id: RoofStyle; label: string }[] = [
@@ -23,8 +23,7 @@ export function footprint(p: Level, rooms: Room[], X: (v: number) => number, Z: 
   if (!p.walls.length) return []
   // plan units are metres: a 10 cm grid
   const cellPx = 0.1
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
-  for (const w of p.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x - w.t); y0 = Math.min(y0, q.y - w.t); x1 = Math.max(x1, q.x + w.t); y1 = Math.max(y1, q.y + w.t) }
+  const { x0, y0, x1, y1 } = wallBounds(p.walls, true)!
   const W = Math.ceil((x1 - x0) / cellPx) + 1, H = Math.ceil((y1 - y0) / cellPx) + 1
   if (W * H > 4_000_000) return [{ x0: X(x0), z0: Z(y0), x1: X(x1), z1: Z(y1) }]
   const m = new Uint8Array(W * H)

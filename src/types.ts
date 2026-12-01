@@ -128,24 +128,8 @@ export const emptyPlanPx = (): Project => ({
 let idn = 0
 export const uid = (p = 'w') => `${p}${Date.now().toString(36)}${(idn++).toString(36)}`
 
-export const len = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y)
-export const dirOf = (w: Wall) => {
-  const L = len(w) || 1
-  return { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L }
-}
-export const pointAt = (w: Wall, s: number): Pt => {
-  const d = dirOf(w)
-  return { x: w.a.x + d.x * s, y: w.a.y + d.y * s }
-}
-
-/** distance from p to segment ab, plus the position along it */
-export function projectOnSeg(p: Pt, a: Pt, b: Pt) {
-  const dx = b.x - a.x, dy = b.y - a.y
-  const L2 = dx * dx + dy * dy || 1
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2))
-  const q = { x: a.x + dx * t, y: a.y + dy * t }
-  return { d: Math.hypot(p.x - q.x, p.y - q.y), s: t * Math.sqrt(L2), q }
-}
+// geometry helpers live in geometry.ts; re-exported for existing imports
+export { len, dirOf, pointAt, projectOnSeg } from './geometry'
 
 /** Default sizes in metres */
 export const DEFAULTS = { door: 0.9, window: 1.2, wallT: 0.2, sill: 0.9, head: 2.1 }

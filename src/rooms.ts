@@ -1,6 +1,6 @@
 import type { Level, PlanPx, Underlay } from './model'
 import type { RoomLabel, RoomType, Pt, Room, Wall } from './types'
-import { pointAt, dirOf } from './types'
+import { pointAt, dirOf, wallBounds } from './geometry'
 
 /**
  * What room finding needs: walls and labels in some plan unit, how many metres one unit is,
@@ -29,8 +29,7 @@ interface Grid { cell: number; ox: number; oy: number; GW: number; GH: number; b
 function buildGrid(p: RoomPlan): Grid {
   const cell = p.cell
   // the grid covers the walls with a margin, so the outside can be flooded from its edge
-  let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity
-  for (const w of p.walls) for (const q of [w.a, w.b]) { mx0 = Math.min(mx0, q.x - w.t); my0 = Math.min(my0, q.y - w.t); mx1 = Math.max(mx1, q.x + w.t); my1 = Math.max(my1, q.y + w.t) }
+  const { x0: mx0, y0: my0, x1: mx1, y1: my1 } = wallBounds(p.walls, true) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }
   const pad = cell * 3
   const ox = Math.min(0, mx0 - pad), oy = Math.min(0, my0 - pad)
   const GW = Math.ceil((mx1 + pad - ox) / cell) + 2, GH = Math.ceil((my1 + pad - oy) / cell) + 2
@@ -169,9 +168,9 @@ export function findRooms(p: RoomPlan): Room[] {
 
 /** Fraction of the walls' bounding box that ends up inside closed rooms (0–1). */
 export function roomCoverage(p: RoomPlan, rooms: Room[]) {
-  if (!p.walls.length) return 0
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
-  for (const w of p.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
+  const b = wallBounds(p.walls)
+  if (!b) return 0
+  const { x0, y0, x1, y1 } = b
   const box = Math.max(1, (x1 - x0) * (y1 - y0))
   const inside = rooms.reduce((a, r) => a + r.rects.reduce((b, q) => b + q.w * q.h, 0), 0)
   return Math.min(1, inside / box)

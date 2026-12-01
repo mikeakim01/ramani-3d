@@ -5,7 +5,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import type { Room, RoomType } from './types'
 import { level, type Level, type Project } from './model'
-import { DEFAULTS, len, styleOf } from './types'
+import { DEFAULTS, styleOf } from './types'
+import { inRoom, len, wallBounds } from './geometry'
 import { buildRoof, footprint, type RoofStyle } from './roof'
 
 export interface BuildOptions {
@@ -70,8 +71,7 @@ export class Viewer {
     this.labelsEl.className = 'v-labels'
     el.appendChild(this.labelsEl)
 
-    const pm = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture
+    this.makeEnvironment()
     this.scene.environmentIntensity = 0.55
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2a2a, 0.85))
     this.sun = new THREE.DirectionalLight(0xfff3e2, 2.2)
@@ -96,14 +96,45 @@ export class Viewer {
     this.controls.addEventListener('end', () => { this.lastTouch = performance.now() })
 
     this.bindWalk()
-    new ResizeObserver(() => this.resize()).observe(el)
+    // The browser can drop the GPU context (driver reset, too many tabs, sleep).
+    // three.js re-uploads meshes and textures on restore; the environment map
+    // lives only on the GPU, so it is made again.
+    const canvas = this.renderer.domElement
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault()
+      this.lost = true
+      this.onContextLost?.()
+    })
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = false
+      this.makeEnvironment()
+      this.onContextRestored?.()
+    })
+    this.ro = new ResizeObserver(() => this.resize())
+    this.ro.observe(el)
     this.resize()
     const loop = () => {
       this.raf = requestAnimationFrame(loop)
-      if (document.hidden) return
+      if (document.hidden || this.lost) return
       this.tick()
     }
     loop()
+  }
+
+  /** true while the GPU context is gone */
+  lost = false
+  onContextLost?: () => void
+  onContextRestored?: () => void
+  private envMap: THREE.Texture | null = null
+  private abort = new AbortController()
+  private ro!: ResizeObserver
+
+  private makeEnvironment() {
+    this.envMap?.dispose()
+    const pm = new THREE.PMREMGenerator(this.renderer)
+    this.envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture
+    pm.dispose()
+    this.scene.environment = this.envMap
   }
 
   resize() {
@@ -124,8 +155,7 @@ export class Viewer {
     if (!lv.walls.length) return
     // the plan is in metres: s converts plan units to scene metres
     const s = 1
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
-    for (const w of lv.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
+    const { x0, y0, x1, y1 } = wallBounds(lv.walls) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
     const X = (px: number) => (px - cx) * s
     const Z = (py: number) => (py - cy) * s
@@ -410,6 +440,7 @@ export class Viewer {
     })
     el.addEventListener('pointerup', () => (drag = null))
     el.addEventListener('pointercancel', () => (drag = null))
+    const sig = { signal: this.abort.signal }
     window.addEventListener('keydown', (e) => {
       if (this.mode !== 'walk') return
       const tag = (e.target as HTMLElement)?.tagName
@@ -417,9 +448,9 @@ export class Viewer {
       if (e.code === 'Escape') return this.setMode('orbit')
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault()
       this.keys.add(e.code)
-    })
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    window.addEventListener('blur', () => this.keys.clear())
+    }, sig)
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code), sig)
+    window.addEventListener('blur', () => this.keys.clear(), sig)
   }
 
   private tick() {
@@ -504,7 +535,13 @@ export class Viewer {
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    this.abort.abort()
+    this.ro.disconnect()
+    this.controls.dispose()
+    this.envMap?.dispose()
     this.renderer.dispose()
+    this.renderer.domElement.remove()
+    this.labelsEl.remove()
   }
 }
 
@@ -630,8 +667,7 @@ function furnitureZones(p: Level, rooms: Room[]): Zone[] {
   for (const r of rooms) {
     const big = r.rects.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a), r.rects[0])
     if (!big) continue
-    const inRoom = (x: number, y: number) => r.rects.some((rc) => x >= rc.x && x <= rc.x + rc.w && y >= rc.y && y <= rc.y + rc.h)
-    const inside = p.labels.filter((l) => inRoom(l.p.x, l.p.y))
+    const inside = p.labels.filter((l) => inRoom(r, l.p))
     const named = inside.filter((l) => l.type !== 'corridor' && l.type !== 'other')
     if (named.length < 2) {
       zones.push({ ...big, type: r.type, name: r.name })
@@ -645,7 +681,7 @@ function furnitureZones(p: Level, rooms: Room[]): Zone[] {
     const own = new Int16Array(W * H).fill(-1)
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
       const x = x0 + (i + 0.5) * cell, y = y0 + (j + 0.5) * cell
-      if (!inRoom(x, y)) continue
+      if (!inRoom(r, { x, y })) continue
       let bi = -1, bd = Infinity
       inside.forEach((l, k) => { const d = (l.p.x - x) ** 2 + (l.p.y - y) ** 2; if (d < bd) { bd = d; bi = k } })
       own[j * W + i] = bi

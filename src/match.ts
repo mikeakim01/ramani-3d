@@ -1,7 +1,8 @@
 import { distTo, wallMask } from './detect'
 import { findRooms, planOfPx } from './rooms'
 import type { Project, Room, Wall } from './types'
-import { len } from './types'
+import { len, roomAt, solidPieces } from './geometry'
+export { solidPieces }
 
 /**
  * How well does a reading of a plan match the drawing?
@@ -62,20 +63,6 @@ function grow(mask: Uint8Array, W: number, H: number, r: number) {
   return out
 }
 
-/** Pieces of a wall between its openings, as [s0, s1] distances from `a`. */
-export function solidPieces(w: Wall) {
-  const L = len(w)
-  const cuts = w.openings.map((o) => [Math.max(0, o.at - o.w / 2), Math.min(L, o.at + o.w / 2)] as const).sort((a, b) => a[0] - b[0])
-  const out: [number, number][] = []
-  let s = 0
-  for (const [c0, c1] of cuts) {
-    if (c0 > s) out.push([s, c0])
-    s = Math.max(s, c1)
-  }
-  if (s < L) out.push([s, L])
-  return out
-}
-
 function rasterWalls(p: Project, W: number, H: number, k: number) {
   const c = document.createElement('canvas')
   c.width = W
@@ -129,7 +116,7 @@ export function scoreCandidate(ref: MatchRef, p: Project, rooms: Room[] = findRo
     const used = new Set<string>()
     let inside = 0
     for (const l of p.labels) {
-      const r = rooms.find((q) => !used.has(q.id) && q.rects.some((rc) => l.p.x >= rc.x && l.p.x <= rc.x + rc.w && l.p.y >= rc.y && l.p.y <= rc.y + rc.h))
+      const r = roomAt(rooms, l.p, (q) => used.has(q.id))
       if (r) { used.add(r.id); inside++ }
     }
     const fit = rooms.length ? Math.min(p.labels.length, rooms.length) / Math.max(p.labels.length, rooms.length) : 0

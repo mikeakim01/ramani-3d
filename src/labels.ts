@@ -1,6 +1,7 @@
 import type { TextBox } from './ocr'
 import type { Project, Room, RoomLabel, RoomType } from './types'
 import { uid } from './types'
+import { roomAt } from './geometry'
 
 /**
  * Turning the text on a plan into room labels and a scale.
@@ -93,7 +94,7 @@ export function scaleFromText(r: ReadLabels, p: Project, rooms: Room[], guess: n
   }
   const roomEsts: number[] = []
   for (const s of r.sizes) {
-    const room = rooms.find((q) => q.rects.some((rc) => s.x >= rc.x && s.x <= rc.x + rc.w && s.y >= rc.y && s.y <= rc.y + rc.h))
+    const room = roomAt(rooms, s)
     if (!room) continue
     const bw = room.bbox.x1 - room.bbox.x0, bh = room.bbox.y1 - room.bbox.y0
     // labels list the longer side first or the width first; pick the pairing that fits

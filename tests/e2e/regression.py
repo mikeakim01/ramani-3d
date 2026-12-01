@@ -11,7 +11,7 @@ site's own security headers (from vercel.json) applied, and prints PASS/FAIL per
 
 Exit code 1 if any check fails.
 """
-import io, json, os, sys, time, zipfile
+import base64, io, json, os, sys, time, zipfile
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get('RAMANI_URL', 'http://localhost:4173/')
@@ -78,6 +78,16 @@ with sync_playwright() as p:
     for st in ['gable', 'hip', 'flat', 'shed', 'none']:
         pg.select_option('#roof', st); pg.wait_for_timeout(500)
     check('3D: roof styles switch', not errs, '; '.join(errs[:2]))
+    # the browser drops the GPU context (driver reset, sleep): the person is told, and the model comes back
+    ink = '''(() => { const c = document.querySelector('#model canvas'); const t = document.createElement('canvas'); t.width = 64; t.height = 40;
+      const g = t.getContext('2d'); g.drawImage(c, 0, 0, 64, 40); const d = g.getImageData(0, 0, 64, 40).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n })()'''
+    pg.evaluate("window.__lc = window.ramani.viewer.renderer.getContext().getExtension('WEBGL_lose_context'); window.__lc.loseContext()")
+    pg.wait_for_timeout(400)
+    paused = pg.evaluate('document.getElementById("hudStatus").innerText')
+    pg.evaluate('window.__lc.restoreContext()'); pg.wait_for_timeout(1200)
+    back = pg.evaluate('document.getElementById("hudStatus").innerText')
+    check('3D: survives a lost graphics context', '3D paused' in paused and 'restored' in back and not pg.evaluate('window.ramani.viewer.lost') and pg.evaluate(ink) > 200,
+          f'{paused[:40]!r} → {back[:40]!r} · {pg.evaluate(ink)} lit px')
     # snapshot + GLB + project save
     with pg.expect_download(timeout=20000) as d: pg.click('#snap')
     png = open(d.value.path(), 'rb').read()
@@ -142,9 +152,27 @@ with sync_playwright() as p:
     resume = pg.evaluate('!document.getElementById("resume").hidden')
     if resume: pg.click('#resume'); pg.wait_for_timeout(600)
     check('Autosave: “Continue your last plan” restores edits', resume and proj(pg, 'p.walls.length') == want)
-    # an autosave left by the pre-metre version (localStorage v2) is converted on resume
     v2file = json.load(open(os.path.join(FIX, 'demo-project-v2.ramani.json')))
-    pg.evaluate('(d) => { localStorage.removeItem("ramani3d.v3"); localStorage.setItem("ramani3d.v2", JSON.stringify({ project: d.project, step: 4 })) }', v2file)
+    check('Autosave: kept in IndexedDB, old localStorage copy removed', pg.evaluate('localStorage.getItem("ramani3d.v3") === null') and
+          pg.evaluate('new Promise(r => { const q = indexedDB.open("ramani3d"); q.onsuccess = () => { const g = q.result.transaction("autosave").objectStore("autosave").get("current"); g.onsuccess = () => r(!!g.result) } })'))
+    # a plan whose drawing is far past the old 4.5 MB localStorage limit still autosaves
+    big = json.loads(json.dumps(saved))
+    head, b64 = big['project']['underlay']['image'].split(',', 1)
+    # pad the PNG with 6 MB of bytes after its end chunk (browsers ignore them) → an ~8 MB data URL
+    big['project']['underlay']['image'] = head + ',' + base64.b64encode(base64.b64decode(b64) + bytes(6_000_000)).decode()
+    big['project']['name'] = 'Big drawing'
+    open('/tmp/ramani-big.json', 'w').write(json.dumps(big))
+    pg.set_input_files('#openJson', '/tmp/ramani-big.json'); pg.wait_for_timeout(1200)
+    pg.evaluate('window.ramani.goStep(4)'); pg.wait_for_timeout(300)
+    pg.keyboard.press('w'); a = scr(pg, 900, 650); b = scr(pg, 960, 650)
+    pg.mouse.move(*a); pg.mouse.down(); pg.mouse.move(b[0], b[1], steps=6); pg.mouse.up(); pg.wait_for_timeout(900)
+    want_big = proj(pg, 'p.walls.length')
+    pg.reload(); pg.wait_for_timeout(1200)
+    big_resume = pg.evaluate('!document.getElementById("resume").hidden')
+    if big_resume: pg.click('#resume'); pg.wait_for_timeout(900)
+    check('Autosave: an 8 MB drawing saves and resumes', big_resume and proj(pg, '[P.name, p.walls.length, P.underlay.image.length > 8e6]') == ['Big drawing', want_big, True])
+    # an autosave left by the pre-metre version (localStorage v2) is converted on resume
+    pg.evaluate('(d) => new Promise(r => { const q = indexedDB.deleteDatabase("ramani3d"); q.onsuccess = q.onerror = q.onblocked = () => { localStorage.setItem("ramani3d.v2", JSON.stringify({ project: d.project, step: 4 })); r(0) } })', v2file)
     pg.reload(); pg.wait_for_timeout(800)
     old_resume = pg.evaluate('!document.getElementById("resume").hidden')
     if old_resume: pg.click('#resume'); pg.wait_for_timeout(600)
@@ -163,6 +191,21 @@ with sync_playwright() as p:
         check(f'Upload {label}: walls, labels, rooms, scale', w >= 6 and r >= 3 and l >= 3, f'{w} walls · {l} labels · {r} rooms · {sc:.5f} m/px · {pg.evaluate("window.ramani.project.underlay.note")[:60]}')
         check(f'Upload {label}: no page errors', not errs, '; '.join(errs[:3]))
         ctx.close()
+
+    # ---------------- autosave refused (private mode / storage off) ----------------
+    ctx, pg, errs = new_page(browser, viewport={'width': 1280, 'height': 800})
+    ctx.add_init_script("Object.defineProperty(window, 'indexedDB', { get: () => undefined })")
+    pg.reload(); pg.wait_for_timeout(800)
+    pg.set_input_files('#openJson', os.path.join(FIX, 'demo-project-v2.ramani.json')); pg.wait_for_timeout(800)
+    pg.evaluate('window.ramani.goStep(4)'); pg.wait_for_timeout(300)
+    pg.keyboard.press('w'); a = scr(pg, 900, 700); b = scr(pg, 960, 700)
+    pg.mouse.move(*a); pg.mouse.down(); pg.mouse.move(b[0], b[1], steps=6); pg.mouse.up(); pg.wait_for_timeout(500)
+    pg.wait_for_timeout(1500)   # later hints must not hide it
+    msg = pg.evaluate('(() => { const e = document.getElementById("saveWarn"); return e.hidden ? "" : e.innerText })()')
+    with pg.expect_download(timeout=20000) as d: pg.click('#saveWarnCopy')
+    copy = json.loads(open(d.value.path()).read())
+    check('Autosave: a refused save stays on screen, with a working “Save a copy”', 'Not saved' in msg and copy.get('v') == 3, msg[:70].replace('\n', ' '))
+    ctx.close()
 
     # ---------------- phone layout + status page ----------------
     ctx, pg, errs = new_page(browser, viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)

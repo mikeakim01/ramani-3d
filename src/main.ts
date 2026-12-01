@@ -3,7 +3,9 @@ import { zipSync } from 'fflate'
 import { Editor, type Focus, type Tool } from './editor'
 import { Viewer } from './viewer'
 import { exteriorDoors, findRooms, planOfLevel, type ExteriorDoor } from './rooms'
-import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx, type Project } from './model'
+import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx } from './model'
+import * as storage from './storage'
+import { roomAt } from './geometry'
 import { createProjectStore } from './store'
 import { drawSamplePlan } from './sample'
 import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
@@ -259,29 +261,35 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   }
 
   // ------------------------------------------------------------------ persistence (this browser only)
+  // Autosave goes to IndexedDB (no 5 MB ceiling). Edits commit on release, not
+  // per frame, so each commit saves straight away; a commit made while a save
+  // is still running is folded into one more save when it finishes.
+  let saving = false
+  let again = false
+  let saveWarned = false
   function persist() {
-    try {
-      if (!P().underlay.image || isDemo) return
-      const s = JSON.stringify({ ...toFile(P()), step: Math.min(Math.max(step, 3), 7) })
-      if (s.length < 4.5e6) localStorage.setItem('ramani3d.v3', s)
-    } catch { /* storage unavailable */ }
+    if (!P().underlay.image || isDemo) return
+    if (saving) { again = true; return }
+    saving = true
+    storage.save(P(), Math.min(Math.max(step, 3), 7)).then(
+      () => { saveWarned = false; $('saveWarn').hidden = true },
+      (e: Error) => {
+        if (saveWarned) return
+        saveWarned = true
+        $('saveWarnText').textContent = `Autosave failed: ${e.message}. Save a copy to keep this plan.`
+        $('saveWarn').hidden = false
+      }).finally(() => {
+        saving = false
+        if (again) { again = false; persist() }
+      })
   }
-  /** the last autosave: v3, or a v2 one from before the metre model (converted) */
-  function savedPlan(): { project: Project; step: number } | null {
-    for (const key of ['ramani3d.v3', 'ramani3d.v2']) {
-      try {
-        const s = localStorage.getItem(key)
-        if (!s) continue
-        const d = JSON.parse(s)
-        const p = readProject(key === 'ramani3d.v2' ? { app: 'ramani3d', v: 2, project: d.project } : d)
-        if (p.underlay.image) return { project: p, step: Number(d.step) || 3 }
-      } catch { /* not readable: try the next */ }
-    }
-    return null
-  }
-  $('resume').hidden = !savedPlan()
+
+  $('saveWarnClose').onclick = () => { $('saveWarn').hidden = true }
+  $('saveWarnCopy').onclick = () => void saveProjectFile()
+  let resumable: storage.Saved | null = null
+  void storage.load().then((d) => { resumable = d; $('resume').hidden = !d })
   $('resume').onclick = () => {
-    const d = savedPlan()
+    const d = resumable
     if (!d) return
     isDemo = false
     ps.load(d.project)
@@ -649,7 +657,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
 
   function roomBehind(d: ExteriorDoor) {
     const q = { x: d.c.x - d.out.x * 0.6, y: d.c.y - d.out.y * 0.6 }
-    const r = rooms.find((r) => r.rects.some((k) => q.x >= k.x && q.x <= k.x + k.w && q.y >= k.y && q.y <= k.y + k.h))
+    const r = roomAt(rooms, q)
     return r?.name.toLowerCase() ?? ''
   }
 
@@ -819,10 +827,36 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     $('projTitle').textContent = P().name
     $('projStats').textContent = `${fmt(rooms.reduce((a, r) => a + r.area, 0), 0)} m² · ${rooms.length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
   }
+  /** keep the person informed if the browser drops the 3D context, and recover */
+  let lostTimer = 0
+  function watchContext(v: Viewer) {
+    v.onContextLost = () => {
+      status('The browser paused the 3D view (graphics reset). Restoring it…', { warn: true, strong: '3D paused.' })
+      clearTimeout(lostTimer)
+      lostTimer = window.setTimeout(() => {
+        if (viewer !== v || !v.lost) return
+        status('The 3D view didn’t come back by itself.', { warn: true, strong: '3D paused.', actions: [{ label: 'Restart 3D view', fn: restartViewer }] })
+      }, 4000)
+    }
+    v.onContextRestored = () => {
+      clearTimeout(lostTimer)
+      if (viewer !== v) return
+      buildModel(false)
+      status('3D view restored. Your plan was not affected.', { strong: 'Back:' })
+    }
+  }
+  function restartViewer() {
+    viewer?.dispose()
+    viewer = null
+    hudWired = false
+    if (step === 8) openStudio()
+  }
+
   function openStudio() {
     if (!viewer) {
       try {
         viewer = new Viewer($('model'))
+        watchContext(viewer)
       } catch (e) {
         console.error(e)
         alertBox('The 3D view couldn’t start on this device. Try another browser, or close other tabs using 3D.')
@@ -852,8 +886,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     $('walk').onclick = () => v.setMode('walk')
     for (const b of document.querySelectorAll<HTMLButtonElement>('#pad [data-k]')) {
       const k = b.dataset.k as keyof typeof v.walkInput
-      const on = (e: PointerEvent) => { e.preventDefault(); v.walkInput[k] = 1 }
-      const off = () => { v.walkInput[k] = 0 }
+      const on = (e: PointerEvent) => { e.preventDefault(); if (viewer) viewer.walkInput[k] = 1 }
+      const off = () => { if (viewer) viewer.walkInput[k] = 0 }
       b.addEventListener('pointerdown', on)
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off)
     }
@@ -875,8 +909,6 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
       else s.requestFullscreen?.().catch(() => status('Full screen isn’t allowed in this view.'))
     }
-    const slug = () => P().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan'
-    const said = (r: string, what: string) => status(r === 'saved' ? `${what} ready.` : r === 'declined' ? 'Download cancelled.' : 'The download didn’t go through.')
     $('snap').onclick = async () => { const b = await v.snapshot(); if (b) said(await saveFile(`${slug()}-3d.png`, b), 'Snapshot') }
     $('glb').onclick = async () => {
       status('Packing the 3D file…')
@@ -886,10 +918,13 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
         said(await saveFile(`${slug()}-3d-model.zip`, new Blob([zip], { type: 'application/zip' })), '3D file (.glb inside the zip)')
       } catch { status('The 3D file couldn’t be made.') }
     }
-    $('save').onclick = async () => {
-      const blob = new Blob([JSON.stringify(toFile(P()))], { type: 'application/json' })
-      said(await saveFile(`${slug()}.ramani.json`, blob), 'Project file')
-    }
+    $('save').onclick = saveProjectFile
+  }
+  const slug = () => P().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan'
+  const said = (r: string, what: string) => status(r === 'saved' ? `${what} ready.` : r === 'declined' ? 'Download cancelled.' : 'The download didn’t go through.')
+  async function saveProjectFile() {
+    const blob = new Blob([JSON.stringify(toFile(P()))], { type: 'application/json' })
+    said(await saveFile(`${slug()}.ramani.json`, blob), 'Project file')
   }
 
   // ------------------------------------------------------------------ help
