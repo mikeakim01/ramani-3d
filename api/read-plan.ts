@@ -47,16 +47,33 @@ function sameOrigin(req: Request) {
   return extra.includes(origin)
 }
 
-const SHAPE = `{"walls":[{"x1":0.10,"y1":0.15,"x2":0.90,"y2":0.15,"openings":[{"kind":"door","t":0.30,"w":0.035},{"kind":"window","t":0.70,"w":0.05}]}],"rooms":[{"name":"Bedroom 1","type":"bedroom","x":0.42,"y":0.31}],"dimension":{"x1":0.10,"y1":0.05,"x2":0.90,"y2":0.05,"metres":14.0},"entrance":{"wall":0,"opening":0},"notes":"..."}`
+// Compact reply: walls as arrays to roughly halve the output tokens on big plans.
+const SHAPE = `{"walls":[[0.100,0.150,0.900,0.150,[["d",0.30,0.035],["w",0.70,0.050]]]],"rooms":[["Bedroom 1","bedroom",0.42,0.31]],"dimension":[0.10,0.05,0.90,0.05,14.0],"entrance":[0,0],"notes":"..."}`
 
 const RULES = `Rules:
-- Coordinates are fractions of the image: x of the width, y of the height; 0 is the left/top edge, 1 the right/bottom edge.
-- walls: the centre line of every wall, as straight segments. Run one segment along the whole length of a straight wall and put its doors and windows on it as openings; start a new segment only where the wall turns or ends. Walls meet: make end points touch the wall they run into, so that every room is closed. Keep horizontal walls exactly horizontal and vertical walls exactly vertical. Ignore furniture, fixtures, dimension lines, text, hatching, grid lines and the drawing border.
-- openings: every door and window in that wall. "t" is where the centre of the opening lies along the segment (0 at x1,y1 and 1 at x2,y2). "w" is the opening width as a fraction of the image width. A door usually shows a swing arc or a gap; a window usually shows thin parallel lines across the wall.
-- rooms: one entry for every labelled space, at the centre of its label. "name" as written, in Title Case. "type" is one of ${TYPES.join(', ')}.
-- dimension: the longest dimension line whose value you can read clearly: its two end ticks and the value in metres (mm ÷ 1000; feet and inches converted). null if none is readable.
-- entrance: the main front door, as the index of its wall in "walls" and of the opening in that wall's "openings". null if unclear.
+- Coordinates are fractions of the image, with 3 decimals: x of the width, y of the height; 0 is the left/top edge, 1 the right/bottom edge. No spaces in the JSON.
+- walls: [x1,y1,x2,y2,openings] — the centre line of every wall, as straight segments. Run one segment along the whole length of a straight wall and put its doors and windows on it as openings; start a new segment only where the wall turns or ends. Walls meet: make end points touch the wall they run into, so that every room is closed. Keep horizontal walls exactly horizontal and vertical walls exactly vertical. Ignore furniture, fixtures, dimension lines, text, hatching, grid lines and the drawing border.
+- openings: [kind,t,w] for every door ("d") and window ("w") in that wall. t is where the centre of the opening lies along the segment (0 at x1,y1 and 1 at x2,y2). w is the opening width as a fraction of the image width. A door usually shows a swing arc or a gap; a window usually shows thin parallel lines across the wall.
+- rooms: [name,type,x,y] for every labelled space, at the centre of its label. name as written, in Title Case. type is one of ${TYPES.join(', ')}.
+- dimension: [x1,y1,x2,y2,metres] for the longest dimension line whose value you can read clearly: its two end ticks and the value in metres (mm ÷ 1000; feet and inches converted). null if none is readable.
+- entrance: [wall index, opening index] of the main front door. null if unclear.
 - notes: one short sentence about anything you are unsure of, or "".`
+
+/** Compact reply → the object shape the client expects (objects pass through unchanged). */
+function expand(raw: Record<string, unknown>) {
+  const arr = Array.isArray
+  const walls = (arr(raw.walls) ? raw.walls : []).map((w) =>
+    arr(w)
+      ? { x1: w[0], y1: w[1], x2: w[2], y2: w[3], openings: (arr(w[4]) ? w[4] : []).map((o: unknown) => (arr(o) ? { kind: o[0] === 'w' || o[0] === 'window' ? 'window' : 'door', t: o[1], w: o[2] } : o)) }
+      : w,
+  )
+  const rooms = (arr(raw.rooms) ? raw.rooms : []).map((r) => (arr(r) ? { name: r[0], type: r[1], x: r[2], y: r[3] } : r))
+  const d = raw.dimension
+  const dimension = arr(d) ? { x1: d[0], y1: d[1], x2: d[2], y2: d[3], metres: d[4] } : (d ?? null)
+  const e = raw.entrance
+  const entrance = arr(e) ? { wall: e[0], opening: e[1] } : (e ?? null)
+  return { walls, rooms, dimension, entrance, notes: typeof raw.notes === 'string' ? raw.notes : '' }
+}
 
 function readPrompt(w: number, h: number) {
   return `You are reading an architectural floor plan drawing (image attached; ${w} × ${h} px) so that it can be built as a 3D model.
@@ -80,7 +97,7 @@ The current reading:
 ${current}
 
 Fix it: add walls where there is yellow, move or remove walls where there is magenta, close every room, and add, move or remove doors and windows so they match the drawing. Keep what is already right.
-Reply with ONLY the complete corrected JSON object, in the same shape:
+Reply with ONLY the complete corrected JSON object, in this compact shape:
 ${SHAPE}
 ${RULES}`
 }
@@ -136,10 +153,10 @@ export async function POST(req: Request): Promise<Response> {
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 12000,
+        max_tokens: 9000,
         messages: [{ role: 'user', content }],
       }),
-      signal: AbortSignal.timeout(110_000),
+      signal: AbortSignal.timeout(280_000),
     })
   } catch (e) {
     console.error('read-plan: upstream fetch failed', (e as Error)?.name, String((e as Error)?.message ?? '').slice(0, 160))
@@ -157,11 +174,12 @@ export async function POST(req: Request): Promise<Response> {
 
   const msg = (await r.json().catch(() => null)) as { content?: { type: string; text?: string }[]; stop_reason?: string } | null
   if (msg?.stop_reason === 'refusal') return fail('refused', 422)
+  if (msg?.stop_reason === 'max_tokens') console.error('read-plan: reply cut off at max_tokens')
   const text = (msg?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('')
   const a = text.indexOf('{'), b = text.lastIndexOf('}')
   if (a < 0 || b <= a) return fail('invalid_json', 502)
   try {
-    const out = JSON.parse(text.slice(a, b + 1))
+    const out = expand(JSON.parse(text.slice(a, b + 1)))
     return Response.json(out, { headers: { 'cache-control': 'no-store' } })
   } catch {
     return fail('invalid_json', 502)

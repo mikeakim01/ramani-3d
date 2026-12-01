@@ -92,7 +92,7 @@ export async function runPipeline(
 
     // ---- 1. Claude reads
     if (image) {
-      hooks.stage('Claude is reading the plan')
+      hooks.stage('Claude is reading the plan · big plans can take a minute or two')
       at('read').state = 'run'
       emit()
       try {
