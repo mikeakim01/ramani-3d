@@ -3,6 +3,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
+import { EnvScene } from './env/scene'
+import { Atmosphere } from './env/atmosphere'
+import { neighbourPlace, NEIGHBOUR_SIZE, type Environment, type Rect } from './env/model'
+import { disposeAssets } from './env/builders'
+import { disposePeople } from './env/people'
 import type { Room, RoomType } from './types'
 import { level, type Level, type Project } from './model'
 import { DEFAULTS, styleOf } from './types'
@@ -22,6 +28,12 @@ interface Solid { cx: number; cz: number; hl: number; ht: number; c: number; s: 
 
 const EYE = 1.6
 const R = 0.22
+
+/** what the pointer picked in the environment */
+export interface EnvPick { kind: 'object' | 'line' | 'zone' | 'neighbour'; id: string }
+/** a transform made with the gizmo, in plan terms */
+export interface EnvMove { x: number; y: number; lift: number; rot: number; scale: [number, number, number] }
+export type GizmoMode = 'translate' | 'rotate' | 'scale'
 
 /** The 3D model, generated from the plan model on every change. */
 export class Viewer {
@@ -56,6 +68,32 @@ export class Viewer {
   turntable = true
   private lastTouch = 0
 
+  // ---- environment
+  readonly env = new EnvScene()
+  private atmo = new Atmosphere()
+  private hemi!: THREE.HemisphereLight
+  /** the environment is showing (sky, terrain…) rather than the studio look */
+  envOn = false
+  private envData: Environment | null = null
+  private envSolids: Solid[] = []
+  /** plan → scene: the building's centre sits at the scene origin */
+  private origin = new THREE.Vector3()
+  private gizmo!: TransformControls
+  private selBox = new THREE.Box3Helper(new THREE.Box3(), 0xe10600)
+  private selected: EnvPick | null = null
+  /** pointer picks environment objects (Environment Studio open) */
+  envEdit = false
+  /** the next click on the ground places something */
+  placing = false
+  onEnvPick?: (p: EnvPick | null) => void
+  onEnvMove?: (p: EnvPick, m: EnvMove) => void
+  onEnvPlace?: (pt: { x: number; y: number }) => void
+  /** pointer over the ground while a brush is active (to draw the brush ring) */
+  onHover?: (pt: { x: number; y: number }) => void
+  /** terrain brushes: down / move / up with plan points */
+  brush: ((pt: { x: number; y: number }, phase: 'down' | 'move' | 'up') => void) | null = null
+  private ray = new THREE.Raycaster()
+
   constructor(el: HTMLElement) {
     this.el = el
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true })
@@ -73,7 +111,8 @@ export class Viewer {
 
     this.makeEnvironment()
     this.scene.environmentIntensity = 0.55
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2a2a, 0.85))
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x2a2a2a, 0.85)
+    this.scene.add(this.hemi)
     this.sun = new THREE.DirectionalLight(0xfff3e2, 2.2)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
@@ -84,7 +123,9 @@ export class Viewer {
     this.ground.rotation.x = -Math.PI / 2
     this.ground.position.y = -0.16
     this.ground.receiveShadow = true
-    this.scene.add(this.ground, this.model)
+    this.scene.add(this.ground, this.model, this.env.root)
+    this.selBox.visible = false
+    this.scene.add(this.selBox)
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
@@ -96,6 +137,7 @@ export class Viewer {
     this.controls.addEventListener('end', () => { this.lastTouch = performance.now() })
 
     this.bindWalk()
+    this.bindEnv()
     // The browser can drop the GPU context (driver reset, too many tabs, sleep).
     // three.js re-uploads meshes and textures on restore; the environment map
     // lives only on the GPU, so it is made again.
@@ -157,6 +199,9 @@ export class Viewer {
     const s = 1
     const { x0, y0, x1, y1 } = wallBounds(lv.walls) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+    this.origin.set(-cx, 0, -cy)
+    this.env.root.position.copy(this.origin)
+    this.buildingRect = { x0, y0, x1, y1 }
     const X = (px: number) => (px - cx) * s
     const Z = (py: number) => (py - cy) * s
     const H = lv.wallHeight
@@ -377,21 +422,278 @@ export class Viewer {
     }
     this.labelsEl.hidden = !o.labels
 
-    // sun + shadow box sized to the model
-    const R2 = this.span * 0.9 + 4
-    this.sun.position.set(-R2 * 0.7, R2 * 1.2, R2 * 0.55)
-    const sc = this.sun.shadow.camera
-    sc.left = sc.bottom = -R2
-    sc.right = sc.top = R2
-    sc.near = 0.5
-    sc.far = R2 * 4
-    sc.updateProjectionMatrix()
+    if (this.envData && this.envOn) this.applyEnv()
+    else this.studioLight()
 
     // walk spawn: middle of the biggest room
     const big = rooms[0]
     if (this.spawnYaw === null) this.spawn.set(big ? X(big.centroid.x) : 0, EYE, big ? Z(big.centroid.y) : sizeZ / 2 + 2)
     if (frame) this.frame()
   }
+
+  private buildingRect: Rect | null = null
+
+  /** the plain showroom look: dark ground, studio sun sized to the model */
+  private studioLight() {
+    const R2 = this.span * 0.9 + 4
+    this.sun.color.set(0xfff3e2)
+    this.sun.intensity = 2.2
+    this.sun.position.set(-R2 * 0.7, R2 * 1.2, R2 * 0.55)
+    this.sun.target.position.set(0, 0, 0)
+    if (this.sun.shadow.mapSize.x !== 2048) { this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget }
+    const sc = this.sun.shadow.camera
+    sc.left = sc.bottom = -R2
+    sc.right = sc.top = R2
+    sc.near = 0.5
+    sc.far = R2 * 4
+    sc.updateProjectionMatrix()
+    this.hemi.color.set(0xffffff)
+    this.hemi.groundColor.set(0x2a2a2a)
+    this.hemi.intensity = 0.85
+    this.scene.environmentIntensity = 0.55
+    this.renderer.toneMappingExposure = 1.05
+    this.ground.visible = true
+    this.atmo.clear(this.scene)
+    this.env.setLampLevel(0)
+    this.controls.maxDistance = Infinity
+  }
+
+  /**
+   * Show (or hide) the surroundings. Hidden — or no environment yet — gives the studio look,
+   * so the building can be compared with and without them.
+   */
+  setEnvironment(e: Environment | undefined) {
+    this.envData = e ?? null
+    this.envOn = !!e && e.settings.visible
+    if (!e) { this.env.root.visible = false; this.studioLight(); this.select(null); return }
+    this.env.sync(e, this.buildingRect)
+    if (this.envOn) this.applyEnv()
+    else this.studioLight()
+    this.select(this.selected)
+  }
+
+  private applyEnv() {
+    const e = this.envData!
+    this.ground.visible = false
+    const lamps = this.atmo.apply({
+      scene: this.scene, renderer: this.renderer, sun: this.sun, hemi: this.hemi, time: e.settings.time,
+      front: new THREE.Vector3(e.settings.front.x, 0, e.settings.front.y), skyOn: e.settings.sky, span: this.span * 0.9 + 22, quality: e.settings.quality,
+    })
+    this.env.setLampLevel(lamps)
+    this.controls.maxDistance = 260
+    this.envSolids = this.solidsOf(e)
+  }
+
+  /** walk-mode collision for neighbours, walls, fences, hedges and tree trunks (scene space) */
+  private solidsOf(e: Environment): Solid[] {
+    const out: Solid[] = []
+    const o = this.origin
+    const f = e.settings.front
+    for (const n of e.neighbours) {
+      if (!n.visible) continue
+      const p = neighbourPlace(e.settings, n)
+      const a = Math.atan2(f.x, f.y) + n.rot
+      const sz = NEIGHBOUR_SIZE[n.style] ?? NEIGHBOUR_SIZE.modern
+      out.push({ cx: p.centre.x + o.x, cz: p.centre.y + o.z, hl: (sz.w * n.scale) / 2, ht: (sz.d * n.scale) / 2, c: Math.cos(-a), s: Math.sin(-a) })
+    }
+    for (const l of e.lines) {
+      if (!l.visible || (l.kind !== 'wall' && l.kind !== 'fence' && l.kind !== 'hedge')) continue
+      for (let i = 0; i < l.points.length - 1; i++) {
+        const a = l.points[i], b = l.points[i + 1]
+        const L = Math.hypot(b.x - a.x, b.y - a.y), th = Math.atan2(b.y - a.y, b.x - a.x)
+        out.push({ cx: (a.x + b.x) / 2 + o.x, cz: (a.y + b.y) / 2 + o.z, hl: L / 2, ht: Math.max(0.05, l.width / 2), c: Math.cos(th), s: Math.sin(th) })
+      }
+    }
+    for (const t of e.objects) {
+      if (!t.visible || (t.category !== 'tree' && t.asset !== 'outdoor.fountain' && t.asset !== 'outdoor.pergola')) continue
+      const r = t.category === 'tree' ? 0.3 : t.asset === 'outdoor.fountain' ? 1.2 : 0.1
+      out.push({ cx: t.x + o.x, cz: t.y + o.z, hl: r, ht: r, c: 1, s: 0 })
+    }
+    return out
+  }
+
+  // ------------------------------------------------------------------ environment editing
+
+  private bindEnv() {
+    const el = this.renderer.domElement
+    this.gizmo = new TransformControls(this.camera, el)
+    this.gizmo.setSize(0.85)
+    this.scene.add(this.gizmo.getHelper())
+    this.gizmo.addEventListener('dragging-changed', (e) => {
+      const dragging = (e as unknown as { value: boolean }).value
+      this.controls.enabled = !dragging && this.mode === 'orbit'
+      if (!dragging) this.emitMove()
+    })
+    this.gizmo.addEventListener('objectChange', () => {
+      // keep objects on the ground while they move
+      const obj = this.gizmo.object
+      if (obj && this.gizmo.getMode() === 'translate' && this.selected?.kind === 'object') {
+        const lift = (obj.userData.lift as number) ?? 0
+        obj.position.y = this.env.groundAt(obj.position.x, obj.position.z) + lift
+      }
+      this.updateSelBox()
+    })
+    let down: { x: number; y: number; t: number } | null = null
+    let brushing = false
+    el.addEventListener('pointerdown', (e) => {
+      if (!this.envEdit || this.mode !== 'orbit' || e.button !== 0) return
+      down = { x: e.clientX, y: e.clientY, t: performance.now() }
+      if (this.brush && !this.gizmo.dragging) {
+        const pt = this.planPointAt(e.clientX, e.clientY)
+        if (pt) { brushing = true; this.controls.enabled = false; this.brush(pt, 'down') }
+      }
+    })
+    el.addEventListener('pointermove', (e) => {
+      if (!this.brush || !this.envEdit) return
+      const pt = this.planPointAt(e.clientX, e.clientY)
+      if (!pt) return
+      this.onHover?.(pt)
+      if (brushing) this.brush(pt, 'move')
+    })
+    el.addEventListener('pointerup', (e) => {
+      if (brushing) {
+        brushing = false
+        this.controls.enabled = this.mode === 'orbit'
+        const pt = this.planPointAt(e.clientX, e.clientY) ?? { x: 0, y: 0 }
+        this.brush?.(pt, 'up')
+        down = null
+        return
+      }
+      if (!down || !this.envEdit || this.gizmo.dragging) return
+      const click = Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 500
+      down = null
+      if (!click) return
+      if (this.placing) {
+        const pt = this.planPointAt(e.clientX, e.clientY)
+        if (pt) this.onEnvPlace?.(pt)
+        return
+      }
+      const pick = this.pickAt(e.clientX, e.clientY)
+      this.select(pick)
+      this.onEnvPick?.(pick)
+    })
+  }
+
+  private ndc(cx: number, cy: number) {
+    const r = this.renderer.domElement.getBoundingClientRect()
+    return new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1)
+  }
+
+  /** the plan point under the pointer: on the terrain, else on the ground plane */
+  planPointAt(cx: number, cy: number): { x: number; y: number } | null {
+    this.ray.setFromCamera(this.ndc(cx, cy), this.camera)
+    const terrain = this.env.root.getObjectByName('terrain')
+    if (terrain?.visible && this.env.root.visible) {
+      const hit = this.ray.intersectObject(terrain, false)[0]
+      if (hit) return { x: hit.point.x - this.origin.x, y: hit.point.z - this.origin.z }
+    }
+    const p = new THREE.Vector3()
+    if (!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p)) return null
+    return { x: p.x - this.origin.x, y: p.z - this.origin.z }
+  }
+
+  private pickAt(cx: number, cy: number): EnvPick | null {
+    this.ray.setFromCamera(this.ndc(cx, cy), this.camera)
+    const hits = this.ray.intersectObjects(this.env.pickables(), true)
+    for (const h of hits) {
+      let o: THREE.Object3D | null = h.object
+      while (o && !o.userData.env) o = o.parent
+      const tag = o?.userData.env as EnvPick | { kind: 'terrain' } | undefined
+      if (tag && tag.kind !== 'terrain') return { kind: (tag as EnvPick).kind, id: (tag as EnvPick).id }
+    }
+    return null
+  }
+
+  /** highlight a picked item and attach the gizmo (objects only; locked ones get no gizmo) */
+  select(p: EnvPick | null, locked = false) {
+    this.selected = p
+    const obj = p && this.envOn ? this.env.objectOf(p.kind, p.id) : null
+    if (obj && p!.kind === 'object' && !locked && this.envEdit) {
+      if (this.gizmo.object !== obj) this.gizmo.attach(obj)
+      const o = this.envData?.objects.find((x) => x.id === p!.id)
+      obj.userData.lift = o?.lift ?? 0
+      obj.userData.person = o?.category === 'person'
+      this.gizmo.showY = this.gizmo.getMode() === 'rotate'
+      this.gizmo.showX = this.gizmo.showZ = this.gizmo.getMode() !== 'rotate'
+      if (this.gizmo.getMode() === 'rotate') this.gizmo.showX = this.gizmo.showZ = false
+    } else this.gizmo.detach()
+    this.selBox.visible = !!obj
+    this.updateSelBox()
+  }
+
+  private sketch: THREE.Line | null = null
+  /** a preview polyline (line and zone tools), in plan points; null clears it */
+  setSketch(pts: { x: number; y: number }[] | null, closed = false) {
+    if (this.sketch) { this.env.root.remove(this.sketch); this.sketch.geometry.dispose(); (this.sketch.material as THREE.Material).dispose(); this.sketch = null }
+    if (!pts || pts.length < 1) return
+    const list = closed && pts.length > 2 ? [...pts, pts[0]] : pts
+    const v = list.map((p) => new THREE.Vector3(p.x, this.env.groundAt(p.x, p.y) + 0.12, p.y))
+    if (v.length === 1) v.push(v[0].clone().add(new THREE.Vector3(0.01, 0, 0)))
+    this.sketch = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe10600, depthTest: false, transparent: true }))
+    this.sketch.renderOrder = 20
+    this.env.root.add(this.sketch)
+  }
+
+  /** brush cursor ring on the ground (terrain tools); null hides it */
+  private ring: THREE.Mesh | null = null
+  setBrushRing(pt: { x: number; y: number } | null, radius = 2) {
+    if (!pt) { if (this.ring) this.ring.visible = false; return }
+    if (!this.ring) {
+      this.ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false }))
+      this.ring.rotation.x = -Math.PI / 2
+      this.ring.renderOrder = 21
+      this.env.root.add(this.ring)
+    }
+    this.ring.visible = true
+    this.ring.scale.setScalar(radius)
+    this.ring.position.set(pt.x, this.env.groundAt(pt.x, pt.y) + 0.15, pt.y)
+  }
+
+  /** the scene stats for the studio's readout */
+  envStats() { return { ...this.env.stats(), calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles } }
+
+  setGizmoMode(m: GizmoMode) {
+    this.gizmo.setMode(m)
+    this.gizmo.setSpace(m === 'translate' ? 'world' : 'local')
+    if (this.selected) this.select(this.selected)
+  }
+
+  private updateSelBox() {
+    if (!this.selBox.visible || !this.selected) return
+    const obj = this.env.objectOf(this.selected.kind, this.selected.id)
+    if (!obj) { this.selBox.visible = false; return }
+    this.selBox.box.setFromObject(obj, true)
+    if (this.selBox.box.isEmpty()) this.selBox.box.setFromCenterAndSize(obj.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0.6, 1.8, 0.6))
+  }
+
+  private emitMove() {
+    const p = this.selected, obj = this.gizmo.object
+    if (!p || !obj) return
+    const ground = this.env.groundAt(obj.position.x, obj.position.z)
+    let sc: [number, number, number] = [obj.scale.x, obj.scale.y, obj.scale.z]
+    // people scale evenly and stay human-sized (asset sizes cover children vs adults)
+    if (obj.userData.person) { const k = Math.min(1.15, Math.max(0.85, obj.scale.y)); sc = [k, k, k]; obj.scale.setScalar(k) }
+    else sc = sc.map((v) => Math.min(6, Math.max(0.2, v))) as [number, number, number]
+    this.onEnvMove?.(p, { x: obj.position.x, y: obj.position.z, lift: Math.max(0, obj.position.y - ground), rot: obj.rotation.y, scale: sc })
+  }
+
+  /** a higher, wider three-quarter view that takes in the plot and the neighbours */
+  frameEnv() {
+    this.setMode('orbit')
+    const e = this.envData
+    const P = e?.settings.plot
+    const ext = P ? Math.max(P.x1 - P.x0, P.y1 - P.y0) : this.span * 2
+    const d = ext * 1.15 + 12
+    const f = e ? new THREE.Vector3(e.settings.front.x, 0, e.settings.front.y) : this.front
+    const side = new THREE.Vector3(-f.z, 0, f.x)
+    this.camera.position.set(f.x * d * 0.8 + side.x * d * 0.5, d * 0.72, f.z * d * 0.8 + side.z * d * 0.5)
+    this.controls.target.set(0, 0, 0)
+    this.controls.update()
+    this.lastTouch = performance.now()
+  }
+
+  /** room labels on/off (the studio hides them while editing surroundings) */
+  showLabels(on: boolean) { this.labelsEl.style.visibility = on ? '' : 'hidden' }
 
   /** Bird's-eye three-quarter view of the whole model. */
   frame() {
@@ -476,8 +778,12 @@ export class Viewer {
       if (!this.hits(pos.x + dx, pos.z + dz)) { pos.x += dx; pos.z += dz }
       else if (!this.hits(pos.x + dx, pos.z)) pos.x += dx
       else if (!this.hits(pos.x, pos.z + dz)) pos.z += dz
-      pos.y = EYE
+      pos.y = EYE + (this.envOn ? this.env.groundAt(pos.x - this.origin.x, pos.z - this.origin.z) : 0)
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
+    }
+    if (this.envOn) {
+      this.env.tick(dt, this.camera, this.origin)
+      if (this.selBox.visible && this.selected?.kind === 'object') this.updateSelBox()
     }
     this.renderer.render(this.scene, this.camera)
     this.placeLabels()
@@ -497,7 +803,7 @@ export class Viewer {
   }
 
   private hits(x: number, z: number) {
-    for (const q of this.solids) {
+    for (const q of this.envOn ? [...this.solids, ...this.envSolids] : this.solids) {
       const dx = x - q.cx, dz = z - q.cz
       const u = dx * q.c + dz * q.s, v = -dx * q.s + dz * q.c
       if (Math.abs(u) < q.hl + R && Math.abs(v) < q.ht + R) {
@@ -526,15 +832,26 @@ export class Viewer {
     return new Promise((res) => this.renderer.domElement.toBlob((b) => res(b), 'image/png'))
   }
 
-  /** Binary glTF of the model (no underlay). */
+  /** Binary glTF of the model (no underlay), with the surroundings when they are showing. */
   exportGLB(): Promise<ArrayBuffer> {
     const copy = this.model.clone(true)
     copy.children = copy.children.filter((c) => !((c as THREE.Mesh).material instanceof THREE.MeshBasicMaterial))
-    return new Promise((res, rej) => new GLTFExporter().parse(copy, (r) => res(r as ArrayBuffer), (e) => rej(e), { binary: true }))
+    copy.name = 'Building'
+    const parts: THREE.Object3D[] = [copy]
+    const restore = this.envOn ? this.env.exportPrep() : null
+    if (restore) parts.push(this.env.root)
+    return new Promise<ArrayBuffer>((res, rej) => new GLTFExporter().parse(parts, (r) => res(r as ArrayBuffer), (e) => rej(e), { binary: true }))
+      .finally(() => restore?.())
   }
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    this.gizmo.detach()
+    this.gizmo.dispose()
+    this.env.dispose()
+    this.atmo.dispose()
+    disposeAssets()
+    disposePeople()
     this.abort.abort()
     this.ro.disconnect()
     this.controls.dispose()

@@ -5,7 +5,9 @@ import { Viewer } from './viewer'
 import { exteriorDoors, findRooms, planOfLevel, type ExteriorDoor } from './rooms'
 import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx } from './model'
 import * as storage from './storage'
-import { roomAt } from './geometry'
+import { roomAt, wallBounds } from './geometry'
+import type { Rect } from './env/model'
+import type { Entry } from './env/presets'
 import { createProjectStore } from './store'
 import { drawSamplePlan } from './sample'
 import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
@@ -79,6 +81,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       alertBox('This browser or device can’t show 3D (WebGL is off or unsupported). Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration.')
       n = Math.min(7, Math.max(2, reached))
     }
+    if (n !== 8) closeEnvStudio()
     step = n
     reached = Math.max(reached, n)
     $('start').hidden = n !== 1
@@ -817,12 +820,78 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   $('zout').onclick = () => { editor.zoomBy(0.8); editor.render() }
   $('opacity').oninput = (e) => editor.setPlanOpacity(parseFloat((e.target as HTMLInputElement).value))
 
+  // ------------------------------------------------------------------ environment (surroundings)
+  const buildingRect = (): Rect | null => wallBounds(lv().walls)
+  const keepRect = (): Rect | null => { const b = buildingRect(); return b && { x0: b.x0 - 1, y0: b.y0 - 1, x1: b.x1 + 1, y1: b.y1 + 1 } }
+  /** the main door and its outward direction, for laying out the street side */
+  const entryOf = (): Entry | null => {
+    const d = doorsOut.find((x) => x.openingId === P().entrance?.openingId) ?? doorsOut[0]
+    return d ? { x: d.c.x, y: d.c.y, out: d.out } : null
+  }
+  /** an environment change: undoable, saved, and only the surroundings are rebuilt */
+  function commitEnv(label: string) {
+    if (!commitQuiet(label)) return
+    viewer?.setEnvironment(P().environment)
+    ;($('tEnv') as HTMLInputElement).checked = !!P().environment?.settings.visible
+  }
+  function commitQuiet(label: string) {
+    const ok = ps.commit(label)
+    if (ok) persist()
+    return ok
+  }
+  /** first use: the default neighbourhood (tropical suits Tanzanian plots), fully editable */
+  async function ensureEnvironment() {
+    if (P().environment) return true
+    const b = buildingRect()
+    if (!b) return false
+    const { buildPreset } = await import('./env/presets')
+    P().environment = buildPreset('tropical', b, entryOf(), keepRect())
+    commitEnv('Add surroundings')
+    return true
+  }
+  let envOpen = false
+  async function openEnvStudio() {
+    if (!viewer || envOpen) return
+    if (!(await ensureEnvironment())) { status('Draw some walls first: the surroundings are laid out around the building.'); return }
+    const e = P().environment!
+    if (!e.settings.visible) { e.settings.visible = true; commitEnv('Show surroundings') }
+    envOpen = true
+    $('studio').classList.add('env-mode')
+    const host = $('envStudio')
+    host.hidden = false
+    const { mountStudio } = await import('./env/ui/mount')
+    mountStudio(host, {
+      store: ps.store,
+      project: P,
+      viewer: () => viewer,
+      building: buildingRect,
+      keep: keepRect,
+      entry: entryOf,
+      commit: commitEnv,
+      live: () => viewer?.setEnvironment(P().environment),
+      undo: () => { const l = ps.undo(); afterHistory('Undone', l); return l },
+      redo: () => { const l = ps.redo(); afterHistory('Redone', l); return l },
+      canUndo: () => ps.canUndo,
+      canRedo: () => ps.canRedo,
+      close: closeEnvStudio,
+    })
+  }
+  function closeEnvStudio() {
+    if (!envOpen) return
+    envOpen = false
+    $('studio').classList.remove('env-mode')
+    $('envStudio').hidden = true
+    void import('./env/ui/mount').then((m) => m.unmountStudio())
+  }
+
   // ------------------------------------------------------------------ step 8: studio
   let hudWired = false
   function buildModel(frame: boolean) {
     if (!viewer) return
     const d = doorsOut.find((x) => x.openingId === P().entrance?.openingId)
     viewer.build(P(), rooms, { ...opts, roof: P().roof.style, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null }, frame)
+    viewer.setEnvironment(P().environment)
+    ;($('tEnv') as HTMLInputElement).checked = !!P().environment?.settings.visible
     const ops = lv().walls.flatMap((w) => w.openings)
     $('projTitle').textContent = P().name
     $('projStats').textContent = `${fmt(rooms.reduce((a, r) => a + r.area, 0), 0)} m² · ${rooms.length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
@@ -904,6 +973,13 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     }
     $('height').onchange = (e) => { lv().wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit('Wall height') }
     $('editPlan').onclick = () => goStep(7)
+    $('envBtn').onclick = () => void openEnvStudio()
+    $('tEnv').onchange = async (ev) => {
+      const on = (ev.target as HTMLInputElement).checked
+      if (on && !(await ensureEnvironment())) { (ev.target as HTMLInputElement).checked = false; return }
+      const e = P().environment
+      if (e && e.settings.visible !== on) { e.settings.visible = on; commitEnv(on ? 'Show surroundings' : 'Hide surroundings') }
+    }
     $('fs').onclick = () => {
       const s = $('studio')
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
@@ -982,7 +1058,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   })
 
   goStep(1)
-  ;(window as unknown as { ramani: unknown }).ramani = { get project() { return P() }, get level() { return lv() }, get rooms() { return rooms }, get viewer() { return viewer }, editor, goStep }
+  ;(window as unknown as { ramani: unknown }).ramani = { get project() { return P() }, get level() { return lv() }, get rooms() { return rooms }, get viewer() { return viewer }, editor, goStep, commit: (l: string) => commit(l), get doorsOut() { return doorsOut } }
 }
 
 function hasWebGL() {

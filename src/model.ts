@@ -9,6 +9,8 @@
 import type { RoofStyle } from './roof'
 import type { Opening, Project as PlanPx, RoomLabel, Wall } from './types'
 import { uid } from './types'
+import { wallBounds } from './geometry'
+import { normaliseEnv, type Environment } from './env/model'
 
 export type { PlanPx }
 
@@ -67,6 +69,11 @@ export interface Project {
   roof: { style: RoofStyle }
   /** main entrance door (on the active level) */
   entrance: { wallId: string; openingId: string } | null
+  /**
+   * Surroundings: terrain, plants, people, neighbours (see env/model.ts). Kept apart from
+   * the levels so it can never change the building. Absent until first opened.
+   */
+  environment?: Environment
 }
 
 export const FILE_APP = 'ramani3d'
@@ -155,6 +162,18 @@ export function rescale(p: Project, mPerPx: number, note: string) {
     lv.labels = labelsToMetres(lv.labels, k)
     lv.objects = lv.objects.map((o) => ({ ...o, x: o.x * k, y: o.y * k }))
   }
+  // the surroundings keep their real sizes; only where they stand moves with the plan
+  const e = p.environment
+  if (e) {
+    const sp = <T extends { x: number; y: number }>(q: T): T => ({ ...q, x: q.x * k, y: q.y * k })
+    e.objects = e.objects.map(sp)
+    e.zones = e.zones.map(sp)
+    e.lines = e.lines.map((l) => ({ ...l, points: l.points.map(sp) }))
+    const P = e.settings.plot
+    e.settings = { ...e.settings, plot: { x0: P.x0 * k, y0: P.y0 * k, x1: P.x1 * k, y1: P.y1 * k } }
+    // terrain: same grid and heights, recentred
+    e.terrain = { ...e.terrain, cx: e.terrain.cx * k, cy: e.terrain.cy * k }
+  }
   p.underlay = { ...p.underlay, mPerPx, note }
 }
 
@@ -194,7 +213,7 @@ export function readProject(data: unknown): Project {
 function normalise(p: Project): Project {
   const base = emptyProject(p.name || 'Plan')
   const levels = Array.isArray(p.levels) && p.levels.length ? p.levels : base.levels
-  return {
+  const out: Project = {
     ...base,
     ...p,
     version: 3,
@@ -203,4 +222,8 @@ function normalise(p: Project): Project {
     active: Math.min(Math.max(0, p.active | 0), levels.length - 1),
     roof: { ...base.roof, ...p.roof },
   }
+  const env = normaliseEnv(p.environment, wallBounds(out.levels[out.active].walls))
+  if (env) out.environment = env
+  else delete out.environment
+  return out
 }

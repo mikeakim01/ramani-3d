@@ -96,7 +96,10 @@
   <section class="studio" id="studio" hidden>
     <div class="model" id="model"></div>
     <div class="hud-top">
-      <button class="hud-btn" id="editPlan" type="button">← Edit plan</button>
+      <div class="hud-left">
+        <button class="hud-btn" id="editPlan" type="button">← Edit plan</button>
+        <button class="hud-btn red" id="envBtn" type="button" title="Garden, people, trees, terrain and neighbours">Environment</button>
+      </div>
       <div class="hud-title"><b id="projTitle">Plan</b><span id="projStats"></span></div>
       <button class="hud-btn" id="fs" type="button">Full screen</button>
     </div>
@@ -112,6 +115,7 @@
         <label><input type="checkbox" id="tLabels" checked /><span>Labels</span></label>
         <label><input type="checkbox" id="tUnder" /><span>Drawing</span></label>
         <label><input type="checkbox" id="tTurn" checked /><span>Turntable</span></label>
+        <label title="Compare the building with and without its surroundings"><input type="checkbox" id="tEnv" /><span>Surroundings</span></label>
       </div>
       <label class="hud-sel">Roof <select id="roof"></select></label>
       <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>3.0</option><option>3.3</option><option>3.6</option></select> m</label>
@@ -122,6 +126,7 @@
       </div>
     </div>
     <p class="hud-status" id="hudStatus" role="status" aria-live="polite"></p>
+    <div class="es-host" id="envStudio" hidden></div>
   </section>
 </main>
 
