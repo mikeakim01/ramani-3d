@@ -51,7 +51,8 @@ def build_done(pg, timeout=150000):
     pg.wait_for_timeout(800)
 
 def proj(pg, expr):
-    return pg.evaluate(f'(() => {{ const p = window.ramani.project, rooms = window.ramani.rooms; return {expr} }})()')
+    # p: the level being edited (metres); P: the whole project (v3)
+    return pg.evaluate(f'(() => {{ const P = window.ramani.project, p = window.ramani.level, rooms = window.ramani.rooms; return {expr} }})()')
 
 def scr(pg, x, y):
     return pg.evaluate(f'''(()=>{{const s=document.querySelector('.stage');const m=new DOMMatrix(getComputedStyle(s).transform);const r=document.getElementById('sheet').getBoundingClientRect();return [r.left+m.e+{x}*m.a, r.top+m.f+{y}*m.d]}})()''')
@@ -87,16 +88,20 @@ with sync_playwright() as p:
     check('Export: GLB (zipped) is valid glTF binary', glb[:4] == b'glTF', f'{z.namelist()[0]}, {len(glb)} bytes')
     with pg.expect_download(timeout=20000) as d: pg.click('#save')
     saved = json.loads(open(d.value.path()).read())
-    check('Save: project JSON (app, v2, walls)', saved.get('app') == 'ramani3d' and saved.get('v') == 2 and len(saved['project']['walls']) > 0)
+    check('Save: project JSON (app, v3, levels with walls)', saved.get('app') == 'ramani3d' and saved.get('v') == 3 and len(saved['project']['levels'][0]['walls']) > 0)
     json.dump(saved, open('/tmp/ramani-regression-project.json', 'w'))
 
     # ---------------- editing (steps 3–7) ----------------
     pg.evaluate('window.ramani.goStep(3)'); pg.wait_for_timeout(500)
     pg.keyboard.press('s')
+    width = lambda: proj(pg, 'Math.max(...p.walls.flatMap(w=>[w.a.x,w.b.x])) - Math.min(...p.walls.flatMap(w=>[w.a.x,w.b.x]))')
+    w0 = width()
     pg.mouse.click(*scr(pg, 110, 82)); pg.mouse.click(*scr(pg, 810, 82)); pg.wait_for_timeout(300)
-    pg.fill('.modal input[type=number]', '14'); pg.click('.modal button[type=submit]'); pg.wait_for_timeout(300)
-    sc = proj(pg, 'p.scale')
-    check('Scale: measure 700 px = 14 m', abs(sc - 0.02) < 0.0005, f'{sc:.5f} m/px')
+    pg.fill('.modal input[type=number]', '7'); pg.click('.modal button[type=submit]'); pg.wait_for_timeout(300)
+    sc, w1 = proj(pg, 'P.underlay.mPerPx'), width()
+    check('Scale: measuring the 14 m line as 7 m halves the plan', abs(sc - 0.01) < 0.0003 and abs(w1 - w0 / 2) < 0.05, f'{sc:.5f} m/px · house {w0:.2f} m → {w1:.2f} m')
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(200)
+    check('Scale: undo restores it', abs(width() - w0) < 0.01 and abs(proj(pg, 'P.underlay.mPerPx') - 0.02) < 0.0003)
     pg.evaluate('window.ramani.goStep(4)'); pg.wait_for_timeout(400)
     n = proj(pg, 'p.walls.length')
     pg.keyboard.press('w'); a = scr(pg, 900, 700); b = scr(pg, 960, 700)
@@ -125,7 +130,10 @@ with sync_playwright() as p:
     # ---------------- reopen saved project + autosave/resume ----------------
     ctx, pg, errs = new_page(browser, viewport={'width': 1280, 'height': 800})
     pg.set_input_files('#openJson', '/tmp/ramani-regression-project.json'); pg.wait_for_timeout(800)
-    check('Restore: project JSON reopens with same walls', proj(pg, 'p.walls.length') == len(saved['project']['walls']))
+    check('Restore: project JSON reopens with same walls', proj(pg, 'p.walls.length') == len(saved['project']['levels'][0]['walls']))
+    pg.set_input_files('#openJson', os.path.join(FIX, 'demo-project-v2.ramani.json')); pg.wait_for_timeout(800)
+    v2 = proj(pg, '[P.version, p.walls.length, rooms.length, Math.round(rooms.reduce((a,r)=>a+r.area,0))]')
+    check('Restore: an old v2 project file opens (converted to metres)', v2[0] == 3 and v2[1] == 14 and v2[2] == 6, f'v{v2[0]} · {v2[1]} walls · {v2[2]} rooms · {v2[3]} m²')
     pg.evaluate('window.ramani.goStep(4)'); pg.wait_for_timeout(300)   # autosave happens on commit/step
     pg.keyboard.press('w'); a = scr(pg, 900, 700); b = scr(pg, 960, 700)
     pg.mouse.move(*a); pg.mouse.down(); pg.mouse.move(b[0], b[1], steps=6); pg.mouse.up(); pg.wait_for_timeout(300)
@@ -134,6 +142,13 @@ with sync_playwright() as p:
     resume = pg.evaluate('!document.getElementById("resume").hidden')
     if resume: pg.click('#resume'); pg.wait_for_timeout(600)
     check('Autosave: “Continue your last plan” restores edits', resume and proj(pg, 'p.walls.length') == want)
+    # an autosave left by the pre-metre version (localStorage v2) is converted on resume
+    v2file = json.load(open(os.path.join(FIX, 'demo-project-v2.ramani.json')))
+    pg.evaluate('(d) => { localStorage.removeItem("ramani3d.v3"); localStorage.setItem("ramani3d.v2", JSON.stringify({ project: d.project, step: 4 })) }', v2file)
+    pg.reload(); pg.wait_for_timeout(800)
+    old_resume = pg.evaluate('!document.getElementById("resume").hidden')
+    if old_resume: pg.click('#resume'); pg.wait_for_timeout(600)
+    check('Autosave: an old v2 autosave resumes (converted)', old_resume and proj(pg, '[P.version, p.walls.length]') == [3, 14])
     ctx.close()
 
     # ---------------- uploads: PDF, PNG, JPG ----------------
@@ -144,8 +159,8 @@ with sync_playwright() as p:
         ctx, pg, errs = new_page(browser, viewport={'width': 1280, 'height': 800})
         pg.set_input_files('#file', f if os.path.isabs(f) else os.path.join(FIX, f))
         build_done(pg)
-        w, l, r, sc = proj(pg, '[p.walls.length, p.labels.length, rooms.length, p.scale]')
-        check(f'Upload {label}: walls, labels, rooms, scale', w >= 6 and r >= 3 and l >= 3, f'{w} walls · {l} labels · {r} rooms · {sc:.5f} m/px · {pg.evaluate("window.ramani.project.scaleNote")[:60]}')
+        w, l, r, sc = proj(pg, '[p.walls.length, p.labels.length, rooms.length, P.underlay.mPerPx]')
+        check(f'Upload {label}: walls, labels, rooms, scale', w >= 6 and r >= 3 and l >= 3, f'{w} walls · {l} labels · {r} rooms · {sc:.5f} m/px · {pg.evaluate("window.ramani.project.underlay.note")[:60]}')
         check(f'Upload {label}: no page errors', not errs, '; '.join(errs[:3]))
         ctx.close()
 

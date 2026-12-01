@@ -1,5 +1,5 @@
 import { distTo, wallMask } from './detect'
-import { findRooms } from './rooms'
+import { findRooms, planOfPx } from './rooms'
 import type { Project, Room, Wall } from './types'
 import { len } from './types'
 
@@ -101,7 +101,7 @@ function rasterWalls(p: Project, W: number, H: number, k: number) {
   return m
 }
 
-export function scoreCandidate(ref: MatchRef, p: Project, rooms: Room[] = findRooms(p)): MatchScore {
+export function scoreCandidate(ref: MatchRef, p: Project, rooms: Room[] = findRooms(planOfPx(p))): MatchScore {
   const { W, H, k } = ref
   const cand = rasterWalls(p, W, H, k)
   const tol = Math.max(2, Math.min(W, H) * 0.006)

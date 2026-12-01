@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
-import type { Project, Room, RoomType } from './types'
+import type { Room, RoomType } from './types'
+import { level, type Level, type Project } from './model'
 import { DEFAULTS, len, styleOf } from './types'
 import { buildRoof, footprint, type RoofStyle } from './roof'
 
@@ -119,14 +120,16 @@ export class Viewer {
     this.labelsEl.textContent = ''
     this.labelData = []
     this.solids = []
-    if (!p.walls.length) return
-    const s = p.scale
+    const lv = level(p)
+    if (!lv.walls.length) return
+    // the plan is in metres: s converts plan units to scene metres
+    const s = 1
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
-    for (const w of p.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
+    for (const w of lv.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
     const X = (px: number) => (px - cx) * s
     const Z = (py: number) => (py - cy) * s
-    const H = p.wallHeight
+    const H = lv.wallHeight
     const sizeX = (x1 - x0) * s, sizeZ = (y1 - y0) * s
     this.span = Math.max(sizeX, sizeZ, 4)
 
@@ -144,7 +147,7 @@ export class Viewer {
     this.spawnYaw = null
     this.front.set(0.45, 0, 1).normalize()
 
-    for (const w of p.walls) {
+    for (const w of lv.walls) {
       const L = len(w) * s
       if (L < 0.05) continue
       const t = Math.max(0.08, w.t * s)
@@ -295,30 +298,32 @@ export class Viewer {
     for (const [type, gs] of byType) add(gs, this.mats.floor(type), false)
 
     // plan underlay on the slab, so the drawing and the model can be compared
-    if (o.underlay && p.image) {
-      if (this.underlaySrc !== p.image) {
+    const ul = p.underlay
+    if (o.underlay && ul.image) {
+      if (this.underlaySrc !== ul.image) {
         this.underlayTex?.dispose()
-        this.underlayTex = new THREE.TextureLoader().load(p.image)
+        this.underlayTex = new THREE.TextureLoader().load(ul.image)
         this.underlayTex.colorSpace = THREE.SRGBColorSpace
         this.underlayTex.anisotropy = 8
-        this.underlaySrc = p.image
+        this.underlaySrc = ul.image
       }
       const um = new THREE.MeshBasicMaterial({ map: this.underlayTex, transparent: true, opacity: 0.55, depthWrite: false })
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(p.imgW * s, p.imgH * s), um)
+      const uw = ul.w * ul.mPerPx, uh = ul.h * ul.mPerPx
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(uw, uh), um)
       plane.rotation.x = -Math.PI / 2
-      plane.position.set(X(p.imgW / 2), 0.004, Z(p.imgH / 2))
+      plane.position.set(X(uw / 2), 0.004, Z(uh / 2))
       plane.renderOrder = -1
       this.model.add(plane)
     }
 
     if (o.roof !== 'none') {
-      const rects = footprint(p, rooms, X, Z)
+      const rects = footprint(lv, rooms, X, Z)
       this.model.add(buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall }))
     }
 
     if (o.furniture) {
-      const blockers = blockersOf(p, X, Z, s)
-      for (const z of furnitureZones(p, rooms)) furnish(this.model, z, X, Z, s, this.mats, blockers)
+      const blockers = blockersOf(lv, X, Z, s)
+      for (const z of furnitureZones(lv, rooms)) furnish(this.model, z, X, Z, s, this.mats, blockers)
     }
 
     // with a roof on, room names would float over it: keep only the entrance marker
@@ -618,9 +623,10 @@ interface Item { u: number; v: number; su: number; sv: number; h: number; mat: k
  * Where furniture goes: each room's largest rectangle, or — in an open-plan space with several
  * names (living + dining) — that rectangle split between the names along its long side.
  */
-function furnitureZones(p: Project, rooms: Room[]): Zone[] {
+function furnitureZones(p: Level, rooms: Room[]): Zone[] {
   const zones: Zone[] = []
-  const cell = 0.1 / p.scale
+  // 10 cm cells (plan units are metres)
+  const cell = 0.1
   for (const r of rooms) {
     const big = r.rects.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a), r.rects[0])
     if (!big) continue
@@ -666,7 +672,7 @@ function furnitureZones(p: Project, rooms: Room[]): Zone[] {
 }
 
 /** Doors need their swing clear; windows need tall pieces kept away. */
-function blockersOf(p: Project, X: (v: number) => number, Z: (v: number) => number, s: number): Blocker[] {
+function blockersOf(p: Level, X: (v: number) => number, Z: (v: number) => number, s: number): Blocker[] {
   const out: Blocker[] = []
   for (const w of p.walls) {
     const L = len(w)

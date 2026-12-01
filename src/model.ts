@@ -1,0 +1,206 @@
+/**
+ * The canonical project model (file format v3). Everything is in METRES, on a plan whose
+ * origin is the top-left corner of the uploaded drawing (x to the right, y down the page).
+ *
+ * Plan reading (detect, learn, labels, match, pipeline) still works in the drawing's own
+ * pixels — a `PlanPx` — and is converted once with `levelFromPx`. The same conversion
+ * migrates v2 project files, which stored pixels.
+ */
+import type { RoofStyle } from './roof'
+import type { Opening, Project as PlanPx, RoomLabel, Wall } from './types'
+import { uid } from './types'
+
+export type { PlanPx }
+
+/** The uploaded drawing, placed under the plan: pixel (px, py) sits at (px·mPerPx, py·mPerPx) m. */
+export interface Underlay {
+  image: string | null
+  w: number
+  h: number
+  /** metres per drawing pixel — the plan's scale */
+  mPerPx: number
+  /** how the scale was found, shown to the user */
+  note: string
+}
+
+/** A placed object (furniture, fittings). Phase 1 fills these in; v3 files already carry the list. */
+export interface SceneObject {
+  id: string
+  kind: string
+  name: string
+  /** plan position of the object's centre, m */
+  x: number
+  y: number
+  /** rotation about the vertical, radians */
+  rot: number
+  /** footprint and height, m */
+  w: number
+  d: number
+  h: number
+  elevation?: number
+  material?: string
+  locked?: boolean
+  hidden?: boolean
+}
+
+export interface Level {
+  id: string
+  name: string
+  /** floor level above ground, m */
+  elevation: number
+  /** default wall height, m */
+  wallHeight: number
+  walls: Wall[]
+  labels: RoomLabel[]
+  objects: SceneObject[]
+}
+
+export interface Project {
+  version: 3
+  name: string
+  /** display units; the model is always in metres */
+  units: 'metric' | 'imperial'
+  underlay: Underlay
+  levels: Level[]
+  /** index of the level being edited */
+  active: number
+  roof: { style: RoofStyle }
+  /** main entrance door (on the active level) */
+  entrance: { wallId: string; openingId: string } | null
+}
+
+export const FILE_APP = 'ramani3d'
+export const FILE_VERSION = 3
+
+export const level = (p: Project): Level => p.levels[p.active] ?? p.levels[0]
+
+export function emptyLevel(name = 'Ground floor'): Level {
+  return { id: uid('lv'), name, elevation: 0, wallHeight: 2.8, walls: [], labels: [], objects: [] }
+}
+
+export function emptyProject(name = 'Untitled plan'): Project {
+  return {
+    version: 3,
+    name,
+    units: 'metric',
+    underlay: { image: null, w: 0, h: 0, mPerPx: 0.02, note: 'Not set yet' },
+    levels: [emptyLevel()],
+    active: 0,
+    roof: { style: 'none' },
+    entrance: null,
+  }
+}
+
+// ------------------------------------------------------------------ pixels → metres
+
+const scalePt = (p: { x: number; y: number }, k: number) => ({ x: p.x * k, y: p.y * k })
+
+export function wallsToMetres(walls: Wall[], k: number): Wall[] {
+  return walls.map((w) => ({
+    ...w,
+    a: scalePt(w.a, k),
+    b: scalePt(w.b, k),
+    t: w.t * k,
+    openings: w.openings.map((o): Opening => ({ ...o, at: o.at * k, w: o.w * k })),
+  }))
+}
+
+export function labelsToMetres(labels: RoomLabel[], k: number): RoomLabel[] {
+  return labels.map((l) => ({ ...l, p: scalePt(l.p, k) }))
+}
+
+/** A pixel plan (from plan reading, or a v2 file) as a v3 project. Ids are kept. */
+export function fromPx(px: PlanPx): Project {
+  const k = px.scale
+  return {
+    version: 3,
+    name: px.name,
+    units: 'metric',
+    underlay: { image: px.image, w: px.imgW, h: px.imgH, mPerPx: k, note: px.scaleNote },
+    levels: [{ ...emptyLevel(), wallHeight: px.wallHeight || 2.8, walls: wallsToMetres(px.walls, k), labels: labelsToMetres(px.labels, k) }],
+    active: 0,
+    roof: { style: 'none' },
+    entrance: px.entrance ? { ...px.entrance } : null,
+  }
+}
+
+/** The active level back in drawing pixels, for plan-reading code that works on the drawing. */
+export function toPx(p: Project): PlanPx {
+  const k = 1 / p.underlay.mPerPx
+  const lv = level(p)
+  return {
+    name: p.name,
+    image: p.underlay.image,
+    imgW: p.underlay.w,
+    imgH: p.underlay.h,
+    scale: p.underlay.mPerPx,
+    scaleNote: p.underlay.note,
+    walls: wallsToMetres(lv.walls, k),
+    labels: labelsToMetres(lv.labels, k),
+    wallHeight: lv.wallHeight,
+    entrance: p.entrance ? { ...p.entrance } : null,
+  }
+}
+
+/**
+ * Change the plan's scale. The walls were drawn on the drawing, so they stretch with it:
+ * every plan length (walls, openings, labels, objects) is multiplied by newM / oldM.
+ * Heights (wall height, sills, heads) are real-world and stay as they are.
+ */
+export function rescale(p: Project, mPerPx: number, note: string) {
+  const k = mPerPx / p.underlay.mPerPx
+  if (!(k > 0) || !isFinite(k)) return
+  for (const lv of p.levels) {
+    lv.walls = wallsToMetres(lv.walls, k)
+    lv.labels = labelsToMetres(lv.labels, k)
+    lv.objects = lv.objects.map((o) => ({ ...o, x: o.x * k, y: o.y * k }))
+  }
+  p.underlay = { ...p.underlay, mPerPx, note }
+}
+
+// ------------------------------------------------------------------ files
+
+export interface ProjectFile { app: typeof FILE_APP; v: number; project: unknown }
+
+export const toFile = (p: Project) => ({ app: FILE_APP, v: FILE_VERSION, project: p })
+
+/**
+ * Read a saved project (v2 or v3) into a v3 project, or throw.
+ * v2 stored pixels with a scale; it is converted once (see `fromPx`).
+ */
+export function readProject(data: unknown): Project {
+  const d = data as Partial<ProjectFile> | null
+  if (!d || typeof d !== 'object' || !d.project) throw new Error('not a Ramani 3D project')
+  const raw = d.project as Record<string, unknown>
+  if (d.v === 3 || raw.version === 3) return normalise(raw as unknown as Project)
+  // v2 (and earlier files without a version): pixels + scale
+  const px = raw as unknown as PlanPx
+  if (!Array.isArray(px.walls) || typeof px.scale !== 'number' || !(px.scale > 0)) throw new Error('not a Ramani 3D project')
+  return fromPx({
+    name: typeof px.name === 'string' ? px.name : 'Plan',
+    image: typeof px.image === 'string' ? px.image : null,
+    imgW: Number(px.imgW) || 0,
+    imgH: Number(px.imgH) || 0,
+    scale: px.scale,
+    scaleNote: typeof px.scaleNote === 'string' ? px.scaleNote : '',
+    walls: px.walls,
+    labels: Array.isArray(px.labels) ? px.labels : [],
+    wallHeight: Number(px.wallHeight) || 2.8,
+    entrance: px.entrance ?? null,
+  })
+}
+
+/** Fill in anything a v3 file may lack (files from older v3 builds, hand-edited files). */
+function normalise(p: Project): Project {
+  const base = emptyProject(p.name || 'Plan')
+  const levels = Array.isArray(p.levels) && p.levels.length ? p.levels : base.levels
+  return {
+    ...base,
+    ...p,
+    version: 3,
+    underlay: { ...base.underlay, ...p.underlay },
+    levels: levels.map((lv) => ({ ...emptyLevel(), ...lv, walls: lv.walls ?? [], labels: lv.labels ?? [], objects: lv.objects ?? [] })),
+    active: Math.min(Math.max(0, p.active | 0), levels.length - 1),
+    roof: { ...base.roof, ...p.roof },
+  }
+}

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import type { Project, Room } from './types'
+import type { Level } from './model'
+import type { Room } from './types'
 import { len } from './types'
 
 export type RoofStyle = 'none' | 'flat' | 'gable' | 'hip' | 'shed'
@@ -18,10 +19,10 @@ interface Rect { x0: number; z0: number; x1: number; z1: number }
  * around the model centre. Built from rooms and walls on a 10 cm grid, then split greedily
  * into the largest rectangles.
  */
-export function footprint(p: Project, rooms: Room[], X: (v: number) => number, Z: (v: number) => number): Rect[] {
+export function footprint(p: Level, rooms: Room[], X: (v: number) => number, Z: (v: number) => number): Rect[] {
   if (!p.walls.length) return []
-  const s = p.scale
-  const cellPx = 0.1 / s
+  // plan units are metres: a 10 cm grid
+  const cellPx = 0.1
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
   for (const w of p.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x - w.t); y0 = Math.min(y0, q.y - w.t); x1 = Math.max(x1, q.x + w.t); y1 = Math.max(y1, q.y + w.t) }
   const W = Math.ceil((x1 - x0) / cellPx) + 1, H = Math.ceil((y1 - y0) / cellPx) + 1

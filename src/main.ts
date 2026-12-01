@@ -2,7 +2,8 @@ import './style.css'
 import { zipSync } from 'fflate'
 import { Editor, type Focus, type Tool } from './editor'
 import { Viewer } from './viewer'
-import { exteriorDoors, findRooms, type ExteriorDoor } from './rooms'
+import { exteriorDoors, findRooms, planOfLevel, type ExteriorDoor } from './rooms'
+import { emptyProject, fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx, type Project } from './model'
 import { drawSamplePlan } from './sample'
 import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
 import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
@@ -11,7 +12,7 @@ import { ROOF_STYLES, type RoofStyle } from './roof'
 import { DOOR_STYLES, DOOR_WIDTHS, WALL_THICKNESS, WINDOW_STYLES, WINDOW_WIDTHS, styleOf, type DoorStyle, type WindowStyle } from './types'
 import type { TextBox } from './ocr'
 import { Loader } from './loader'
-import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, type Room, type RoomType } from './types'
+import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type RoomType } from './types'
 
 {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -27,6 +28,9 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   let project: Project = emptyProject()
   let rooms: Room[] = []
   let doorsOut: ExteriorDoor[] = []
+  /** the level being edited, and room finding on it (all in metres) */
+  const lv = () => level(project)
+  const roomPlan = () => planOfLevel(lv(), project.underlay)
   let past: string[] = []
   let future: string[] = []
   let lastSnap = ''
@@ -36,7 +40,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   let analysing = false
   let aiReady = false
   let sens = 1
-  const opts: { furniture: boolean; roof: RoofStyle; underlay: boolean; labels: boolean } = { furniture: true, roof: 'none', underlay: false, labels: true }
+  const opts: { furniture: boolean; underlay: boolean; labels: boolean } = { furniture: true, underlay: false, labels: true }
   type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
   let stages: Stage[] = []
   let lastMatch: { score: number; best: string; tries: number } | null = null
@@ -68,7 +72,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   }
 
   function goStep(n: number) {
-    if (n > 1 && !project.image) n = 1
+    if (n > 1 && !project.underlay.image) n = 1
     if (n === 8 && !hasWebGL()) {
       alertBox('This browser or device can’t show 3D (WebGL is off or unsupported). Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration.')
       n = Math.min(7, Math.max(2, reached))
@@ -83,7 +87,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       const s = Number(li.dataset.step)
       li.classList.toggle('now', s === n)
       li.classList.toggle('done', s < n || (s <= reached && s !== n))
-      li.classList.toggle('locked', s > reached || (s > 1 && !project.image))
+      li.classList.toggle('locked', s > reached || (s > 1 && !project.underlay.image))
     }
     document.querySelector<HTMLLIElement>(`#stepper li[data-step="${n}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' })
     if (n >= 2 && n <= 7) {
@@ -111,7 +115,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
     li.querySelector('button')!.onclick = () => {
       const s = Number(li.dataset.step)
-      if (analysing || s > reached || (s > 1 && !project.image)) return
+      if (analysing || s > reached || (s > 1 && !project.underlay.image)) return
       goStep(s)
     }
   }
@@ -208,7 +212,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   }
 
   // ------------------------------------------------------------------ history
-  const snapOf = () => JSON.stringify({ walls: project.walls, labels: project.labels, scale: project.scale, scaleNote: project.scaleNote, wallHeight: project.wallHeight, entrance: project.entrance })
+  // everything but the drawing itself (which never changes after upload)
+  const snapOf = () => JSON.stringify({ ...project, underlay: { ...project.underlay, image: null } })
   function resetHistory() { past = []; future = []; lastSnap = snapOf() }
   function commit() {
     const now = snapOf()
@@ -221,19 +226,23 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     refresh()
     persist()
   }
-  function restore(s: string) { Object.assign(project, JSON.parse(s)); lastSnap = s; editor.sel = null; refresh(); persist() }
+  function restore(s: string) {
+    const d = JSON.parse(s) as Project
+    project = { ...d, underlay: { ...d.underlay, image: project.underlay.image } }
+    lastSnap = s; editor.sel = null; refresh(); persist()
+  }
   function undo() { if (past.length) { future.push(snapOf()); restore(past.pop()!) } }
   function redo() { if (future.length) { past.push(snapOf()); restore(future.pop()!) } }
 
   function refreshCandidates() {
-    doorsOut = exteriorDoors(project)
+    doorsOut = exteriorDoors(roomPlan())
     const e = project.entrance
-    if (e && !project.walls.some((w) => w.id === e.wallId && w.openings.some((o) => o.id === e.openingId && o.kind === 'door'))) project.entrance = null
+    if (e && !lv().walls.some((w) => w.id === e.wallId && w.openings.some((o) => o.id === e.openingId && o.kind === 'door'))) project.entrance = null
     editor.candidates = new Set(doorsOut.map((d) => d.openingId))
     editor.entranceId = project.entrance?.openingId ?? null
   }
   function refresh() {
-    rooms = findRooms(project)
+    rooms = findRooms(roomPlan())
     refreshCandidates()
     editor.setProject(project, rooms)
     ;($('undo') as HTMLButtonElement).disabled = !past.length
@@ -247,7 +256,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (k === 'commit') return commit()
     editor.render()
     if (liveT) return
-    liveT = window.setTimeout(() => { liveT = 0; rooms = findRooms(project); editor.setProject(project, rooms) }, 90)
+    liveT = window.setTimeout(() => { liveT = 0; rooms = findRooms(roomPlan()); editor.setProject(project, rooms) }, 90)
   }
   editor.onSelect = () => renderPanel()
   editor.onPickEntrance = (wallId, openingId) => {
@@ -259,24 +268,30 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   // ------------------------------------------------------------------ persistence (this browser only)
   function persist() {
     try {
-      if (!project.image || isDemo) return
-      const s = JSON.stringify({ project, step: Math.min(Math.max(step, 3), 7) })
-      if (s.length < 4.5e6) localStorage.setItem('ramani3d.v2', s)
+      if (!project.underlay.image || isDemo) return
+      const s = JSON.stringify({ ...toFile(project), step: Math.min(Math.max(step, 3), 7) })
+      if (s.length < 4.5e6) localStorage.setItem('ramani3d.v3', s)
     } catch { /* storage unavailable */ }
   }
+  /** the last autosave: v3, or a v2 one from before the metre model (converted) */
   function savedPlan(): { project: Project; step: number } | null {
-    try {
-      const s = localStorage.getItem('ramani3d.v2')
-      const d = s ? JSON.parse(s) : null
-      return d?.project?.image && Array.isArray(d.project.walls) ? d : null
-    } catch { return null }
+    for (const key of ['ramani3d.v3', 'ramani3d.v2']) {
+      try {
+        const s = localStorage.getItem(key)
+        if (!s) continue
+        const d = JSON.parse(s)
+        const p = readProject(key === 'ramani3d.v2' ? { app: 'ramani3d', v: 2, project: d.project } : d)
+        if (p.underlay.image) return { project: p, step: Number(d.step) || 3 }
+      } catch { /* not readable: try the next */ }
+    }
+    return null
   }
   $('resume').hidden = !savedPlan()
   $('resume').onclick = () => {
     const d = savedPlan()
     if (!d) return
     isDemo = false
-    project = { ...emptyProject(), ...d.project }
+    project = d.project
     stages = []
     resetHistory()
     reached = 7
@@ -310,11 +325,10 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     input.value = ''
     if (!f) return
     try {
-      const data = JSON.parse(await f.text())
-      const p = data?.project as Project
-      if (!p || !Array.isArray(p.walls) || typeof p.scale !== 'number' || !p.image) throw new Error('bad')
+      const p = readProject(JSON.parse(await f.text()))
+      if (!p.underlay.image) throw new Error('bad')
       isDemo = false
-      project = { ...emptyProject(), ...p }
+      project = p
       stages = []
       resetHistory()
       reached = 7
@@ -342,18 +356,15 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   async function loadDemo() {
     const s = drawSamplePlan()
     isDemo = true
-    project = { ...emptyProject(), name: 'Demo house', image: s.canvas.toDataURL('image/png'), imgW: s.canvas.width, imgH: s.canvas.height, scale: s.scale, scaleNote: 'From the 14.00 m dimension on the drawing', labels: s.labels }
-    await autoBuild(s.canvas)
+    await autoBuild(s.canvas, { ...emptyPlanPx(), name: 'Demo house', image: s.canvas.toDataURL('image/png'), imgW: s.canvas.width, imgH: s.canvas.height, scale: s.scale, scaleNote: 'From the 14.00 m dimension on the drawing', labels: s.labels })
   }
 
   async function openPlan(file: File) {
     isDemo = false
-    project = { ...emptyProject(), name: file.name.replace(/\.[^.]+$/, '') || 'Plan' }
     try {
       const pl = await loadPlanFile(file)
-      project = { ...project, name: pl.name, image: pl.dataUrl, imgW: pl.w, imgH: pl.h }
       const img = await loadImage(pl.dataUrl)
-      await autoBuild(img, pl.pages, pl.texts)
+      await autoBuild(img, { ...emptyPlanPx(), name: pl.name || file.name.replace(/\.[^.]+$/, '') || 'Plan', image: pl.dataUrl, imgW: pl.w, imgH: pl.h }, pl.pages, pl.texts)
     } catch (e) {
       goStep(1)
       alertBox(`That file couldn’t be opened. ${(e as Error)?.message ?? ''}`)
@@ -365,14 +376,15 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
    * Read the plan, check the reading against the drawing up to 3 times with Claude,
    * keep the best, and reveal the finished 3D model behind a build screen of at least 20 s.
    */
-  async function autoBuild(src: HTMLCanvasElement | HTMLImageElement, pages?: number, texts?: TextBox[]) {
+  async function autoBuild(src: HTMLCanvasElement | HTMLImageElement, base: PlanPx, pages?: number, texts?: TextBox[]) {
     analysing = true
     reached = 2
-    project.walls = []
-    project.entrance = null
+    // plan reading works on the drawing's pixels; the result becomes a metre model once, below
+    let px: PlanPx = { ...base, walls: [], entrance: null }
+    project = fromPx(px)
     rooms = []
     const t0 = performance.now()
-    const loader = new Loader(project.image!, project.imgW, project.imgH, 20000)
+    const loader = new Loader(px.image!, px.imgW, px.imgH, 20000)
     const ctl = new AbortController()
     loader.onStop = () => { ctl.abort(); aiCtl?.abort() }
     const mode = await aiMode()
@@ -382,23 +394,24 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       if (wantAi && mode === 'sample') {
         loader.stage('Claude is reading room names and dimensions')
         await claudeRead(false).catch(() => null)
+        px = toPx(project)
       }
-      const res = await runPipeline(src, project, { ai: wantAi && mode === 'server', demo: isDemo, texts }, {
+      const res = await runPipeline(src, px, { ai: wantAi && mode === 'server', demo: isDemo, texts }, {
         stage: (t) => loader.stage(t),
         attempts: (l) => loader.attempts(l),
         candidate: (p, sc) => loader.candidate(p, sc),
       }, ctl.signal)
-      project = res.project
+      project = fromPx(res.project)
       lastMatch = { score: res.match.score, best: res.best.label, tries: res.attempts.filter((a) => a.state === 'done').length }
       stages = [
-        { id: 'read', label: 'Reading the drawing', state: 'done', detail: `${project.imgW} × ${project.imgH} px${pages && pages > 1 ? ` · page 1 of ${pages}` : ''}` },
+        { id: 'read', label: 'Reading the drawing', state: 'done', detail: `${project.underlay.w} × ${project.underlay.h} px${pages && pages > 1 ? ` · page 1 of ${pages}` : ''}` },
         ...res.attempts.map((a): Stage => ({
           id: a.key,
           label: a.label + (a.best ? ' · used' : ''),
           state: a.state === 'done' ? 'done' : 'skip',
           detail: [a.score != null ? `${Math.round(a.score * 100)}% match` : '', a.note ?? ''].filter(Boolean).join(' · '),
         })),
-        { id: 'scale', label: 'Scale', state: 'done', detail: `1 m = ${fmt(1 / project.scale, 1)} px · ${res.scaleFrom === 'drawing' ? 'from the drawing' : res.scaleFrom === 'claude' ? 'from a dimension Claude read' : res.scaleFrom === 'text' ? res.scaleNote.replace(/^Read /, '').replace(/ — check it$/, '') : 'estimated from wall thickness, please check'}` },
+        { id: 'scale', label: 'Scale', state: 'done', detail: `1 m = ${fmt(1 / project.underlay.mPerPx, 1)} px · ${res.scaleFrom === 'drawing' ? 'from the drawing' : res.scaleFrom === 'claude' ? 'from a dimension Claude read' : res.scaleFrom === 'text' ? res.scaleNote.replace(/^Read /, '').replace(/ — check it$/, '') : 'estimated from wall thickness, please check'}` },
       ]
       if (res.notes) stages.push({ id: 'notes', label: 'Claude’s note', state: 'done', detail: res.notes })
     } catch (e) {
@@ -407,8 +420,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       stages = [{ id: 'read', label: 'Reading the drawing', state: 'skip', detail: 'Something went wrong — you can trace the walls in step 4' }]
     } finally {
       analysing = false
-      rooms = findRooms(project)
-      doorsOut = exteriorDoors(project)
+      rooms = findRooms(roomPlan())
+      doorsOut = exteriorDoors(roomPlan())
       reached = 7
       resetHistory()
       refresh()
@@ -416,11 +429,11 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       persist()
     }
     // build the model behind the screen, then open it up
-    if (project.walls.length) {
+    if (lv().walls.length) {
       goStep(8)
-      const ops = project.walls.flatMap((w) => w.openings)
+      const ops = lv().walls.flatMap((w) => w.openings)
       await loader.finish([
-        `Raising ${project.walls.length} walls to ${fmt(project.wallHeight, 1)} m`,
+        `Raising ${lv().walls.length} walls to ${fmt(lv().wallHeight, 1)} m`,
         `Cutting ${ops.filter((o) => o.kind === 'door').length} doors and ${ops.filter((o) => o.kind === 'window').length} windows`,
         `Laying floors in ${rooms.length} rooms`,
         'Furnishing the rooms',
@@ -445,29 +458,33 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   async function claudeRead(wantWalls: boolean) {
     aiCtl = new AbortController()
     try {
-      const blob = await dataUrlToBlob(project.image!)
-      const res = await readPlanWithClaude(blob, project.imgW, project.imgH, wantWalls, aiCtl.signal)
-      const W = project.imgW, H = project.imgH
+      // Claude reads the drawing: work in its pixels, then bring the result back to metres
+      const px = toPx(project)
+      const blob = await dataUrlToBlob(px.image!)
+      const res = await readPlanWithClaude(blob, px.imgW, px.imgH, wantWalls, aiCtl.signal)
+      const W = px.imgW, H = px.imgH
       const parts: string[] = []
       let dimension = false
       if (res.dimension) {
-        const px = Math.hypot((res.dimension.x2 - res.dimension.x1) * W, (res.dimension.y2 - res.dimension.y1) * H)
-        if (px > 20) {
-          project.scale = res.dimension.metres / px
-          project.scaleNote = `Claude read a ${fmt(res.dimension.metres)} m dimension — check it`
+        const d = Math.hypot((res.dimension.x2 - res.dimension.x1) * W, (res.dimension.y2 - res.dimension.y1) * H)
+        if (d > 20) {
+          px.scale = res.dimension.metres / d
+          px.scaleNote = `Claude read a ${fmt(res.dimension.metres)} m dimension — check it`
           parts.push(`a ${fmt(res.dimension.metres)} m dimension`)
           dimension = true
         }
       }
       if (res.rooms.length) {
-        project.labels = res.rooms.map((r) => ({ id: uid('l'), name: r.name, type: r.type, p: { x: r.x * W, y: r.y * H } }))
+        px.labels = res.rooms.map((r) => ({ id: uid('l'), name: r.name, type: r.type, p: { x: r.x * W, y: r.y * H } }))
         parts.push(`${res.rooms.length} room names`)
       }
       if (wantWalls && res.walls.length) {
-        project.walls = res.walls.map((q) => ({ id: uid('w'), a: { x: q.x1 * W, y: q.y1 * H }, b: { x: q.x2 * W, y: q.y2 * H }, t: DEFAULTS.wallT / project.scale, openings: [] }))
+        px.walls = res.walls.map((q) => ({ id: uid('w'), a: { x: q.x1 * W, y: q.y1 * H }, b: { x: q.x2 * W, y: q.y2 * H }, t: DEFAULTS.wallT / px.scale, openings: [] }))
         parts.push(`${res.walls.length} rough walls`)
       }
-      rooms = findRooms(project)
+      const read = fromPx(px)
+      project = { ...project, underlay: read.underlay, levels: project.levels.map((l, i) => (i === project.active ? { ...l, walls: level(read).walls, labels: level(read).labels } : l)) }
+      rooms = findRooms(roomPlan())
       editor.setProject(project, rooms)
       return { dimension, summary: parts.length ? `Read ${parts.join(' and ')}${res.notes ? ` · ${res.notes}` : ''}` : '' }
     } finally {
@@ -484,7 +501,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   function renderPanel() {
     const body = $('stepBody')
     body.replaceChildren()
-    const ops = project.walls.flatMap((w) => w.openings)
+    const ops = lv().walls.flatMap((w) => w.openings)
     const doors = ops.filter((o) => o.kind === 'door').length, wins = ops.filter((o) => o.kind === 'window').length
     const area = rooms.reduce((a, r) => a + r.area, 0)
     switch (step) {
@@ -502,7 +519,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         body.append(ul)
         if (!analysing && stages.length) {
           const figs = el('div', 'figs')
-          figs.append(fig('Walls', String(project.walls.length)), fig('Doors · windows', `${doors} · ${wins}`), fig('Rooms', String(rooms.length)))
+          figs.append(fig('Walls', String(lv().walls.length)), fig('Doors · windows', `${doors} · ${wins}`), fig('Rooms', String(rooms.length)))
           body.append(figs)
         }
         if (analysing && aiCtl) {
@@ -514,12 +531,12 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       }
       case 3: {
         const r = el('div', 'big-read')
-        r.append(el('small', '', 'Scale'), el('b', '', `1 m = ${fmt(1 / project.scale, 1)} px`), el('span', '', project.scaleNote))
+        r.append(el('small', '', 'Scale'), el('b', '', `1 m = ${fmt(1 / project.underlay.mPerPx, 1)} px`), el('span', '', project.underlay.note))
         body.append(r)
         const big = rooms[0]
         if (big) {
           const p = el('p', 'hint')
-          p.append('Sanity check: the largest room, ', el('b', '', big.name), `, measures ${fmt((big.bbox.x1 - big.bbox.x0) * project.scale, 1)} × ${fmt((big.bbox.y1 - big.bbox.y0) * project.scale, 1)} m, and the whole plan has ${fmt(area, 0)} m² of floor. If that looks wrong, measure a known length.`)
+          p.append('Sanity check: the largest room, ', el('b', '', big.name), `, measures ${fmt(big.bbox.x1 - big.bbox.x0, 1)} × ${fmt(big.bbox.y1 - big.bbox.y0, 1)} m, and the whole plan has ${fmt(area, 0)} m² of floor. If that looks wrong, measure a known length.`)
           body.append(p)
         }
         const act = el('div', 'actions')
@@ -545,8 +562,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       }
       case 4: {
         const figs = el('div', 'figs')
-        const total = project.walls.reduce((a, w) => a + len(w), 0) * project.scale
-        figs.append(fig('Walls', String(project.walls.length)), fig('Wall length', `${fmt(total, 0)} m`), fig('Closed rooms', String(rooms.length)))
+        const total = lv().walls.reduce((a, w) => a + len(w), 0)
+        figs.append(fig('Walls', String(lv().walls.length)), fig('Wall length', `${fmt(total, 0)} m`), fig('Closed rooms', String(rooms.length)))
         body.append(figs)
         const p = el('p', 'hint')
         p.append(el('b', '', 'Missing wall? '), 'Choose Draw wall and drag along it. ', el('b', '', 'Extra wall? '), 'Select it and press Delete. ', el('b', '', 'Gap in a wall? '), 'Drag a wall end onto the next wall so the room closes.')
@@ -560,8 +577,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         again.onclick = async () => {
           sens = parseFloat(rng.value)
           const { detectWalls } = await import('./detect')
-          const img = await loadImage(project.image!)
-          project.walls = detectWalls(img, { sensitivity: sens, style: 'auto' }).walls
+          const img = await loadImage(project.underlay.image!)
+          lv().walls = wallsToMetres(detectWalls(img, { sensitivity: sens, style: 'auto' }).walls, project.underlay.mPerPx)
           editor.sel = null
           commit()
           status('Walls detected again. Undo brings your edits back.', { strong: 'Done:' })
@@ -620,7 +637,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
           ;(c as HTMLButtonElement).type = 'button'
           if (project.entrance?.openingId === d.openingId) c.classList.add('on')
           const t = el('div')
-          t.append(el('b', '', `Door ${i + 1} · ${fmt(d.width * project.scale)} m wide`), el('span', '', `On the ${sideOf(d.out)} side${roomBehind(d) ? `, into the ${roomBehind(d)}` : ''}`))
+          t.append(el('b', '', `Door ${i + 1} · ${fmt(d.width)} m wide`), el('span', '', `On the ${sideOf(d.out)} side${roomBehind(d) ? `, into the ${roomBehind(d)}` : ''}`))
           c.append(el('i', 'radio'), t)
           c.onclick = () => editor.onPickEntrance(d.wallId, d.openingId)
           list.append(c)
@@ -635,15 +652,14 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   }
 
   function roomBehind(d: ExteriorDoor) {
-    const s = project.scale
-    const q = { x: d.c.x - d.out.x * (0.6 / s), y: d.c.y - d.out.y * (0.6 / s) }
+    const q = { x: d.c.x - d.out.x * 0.6, y: d.c.y - d.out.y * 0.6 }
     const r = rooms.find((r) => r.rects.some((k) => q.x >= k.x && q.x <= k.x + k.w && q.y >= k.y && q.y <= k.y + k.h))
     return r?.name.toLowerCase() ?? ''
   }
 
   function labelFor(r: Room) {
-    let l = project.labels.find((x) => x.id === r.labelId)
-    if (!l) { l = { id: uid('l'), p: { ...r.centroid }, name: r.name, type: r.type }; project.labels.push(l) }
+    let l = lv().labels.find((x) => x.id === r.labelId)
+    if (!l) { l = { id: uid('l'), p: { ...r.centroid }, name: r.name, type: r.type }; lv().labels.push(l) }
     return l
   }
   function typeSelect(v: RoomType, onSet: (t: RoomType) => void) {
@@ -669,13 +685,12 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     box.replaceChildren()
     const s = editor.sel
     if (!s || step === 2 || step === 3 || step === 7) return
-    const sc = project.scale
     if (s.kind === 'wall') {
-      const w = project.walls.find((x) => x.id === s.id)
+      const w = lv().walls.find((x) => x.id === s.id)
       if (!w) return
       // typing a length keeps the first end and moves the second along the wall
       const setLen = (m: number) => {
-        const L = len(w), k = m / sc / L
+        const L = len(w), k = m / L
         if (!(k > 0) || !isFinite(k)) return
         w.b = { x: w.a.x + (w.b.x - w.a.x) * k, y: w.a.y + (w.b.y - w.a.y) * k }
         for (const o of w.openings) o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at))
@@ -683,36 +698,36 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       }
       const presets = el('div', 'presets')
       for (const p of WALL_THICKNESS) {
-        const b = el('button', Math.abs(w.t * sc - p.m) < 0.005 ? 'on' : '', `${Math.round(p.m * 1000) / 10} cm`) as HTMLButtonElement
+        const b = el('button', Math.abs(w.t - p.m) < 0.005 ? 'on' : '', `${Math.round(p.m * 1000) / 10} cm`) as HTMLButtonElement
         b.type = 'button'
-        b.onclick = () => { w.t = p.m / sc; commit() }
+        b.onclick = () => { w.t = p.m; commit() }
         presets.append(b)
       }
       const split = el('button', 'btn-line sm', 'Split in half') as HTMLButtonElement
       split.type = 'button'
       split.onclick = () => editor.splitWall(w, len(w) / 2)
-      box.append(title('Selected wall'), field('Length (m)', numInput(len(w) * sc, 0.05, setLen)), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), presets, split, del('Delete wall', deleteSel))
+      box.append(title('Selected wall'), field('Length (m)', numInput(len(w), 0.05, setLen)), field('Thickness (m)', numInput(w.t, 0.01, (n) => { w.t = n; commit() })), presets, split, del('Delete wall', deleteSel))
     } else if (s.kind === 'opening') {
-      const w = project.walls.find((x) => x.id === s.wallId)
+      const w = lv().walls.find((x) => x.id === s.wallId)
       const o = w?.openings.find((x) => x.id === s.id)
       if (!w || !o) return
       const k = document.createElement('select')
       for (const v of ['door', 'window']) { const op = document.createElement('option'); op.value = v; op.textContent = v === 'door' ? 'Door' : 'Window'; k.append(op) }
       k.value = o.kind
       k.onchange = () => { o.kind = k.value as 'door' | 'window'; commit() }
-      const setW = (n: number) => { o.w = Math.min(len(w) - 2, n / sc); o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at)); commit() }
+      const setW = (n: number) => { o.w = Math.min(len(w) - 0.05, n); o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at)); commit() }
       const st = document.createElement('select')
       for (const d of o.kind === 'door' ? DOOR_STYLES : WINDOW_STYLES) st.append(new Option(d.label, d.id))
-      st.value = styleOf(o, sc)
+      st.value = styleOf(o)
       st.onchange = () => { o.style = st.value as DoorStyle | WindowStyle; commit() }
       const widths = el('div', 'presets')
       for (const m of o.kind === 'door' ? DOOR_WIDTHS : WINDOW_WIDTHS) {
-        const b = el('button', Math.abs(o.w * sc - m) < 0.02 ? 'on' : '', `${m}`) as HTMLButtonElement
+        const b = el('button', Math.abs(o.w - m) < 0.02 ? 'on' : '', `${m}`) as HTMLButtonElement
         b.type = 'button'
         b.onclick = () => setW(m)
         widths.append(b)
       }
-      box.append(title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'), field('Kind', k), field('Type', st), field('Width (m)', numInput(o.w * sc, 0.05, setW)), widths)
+      box.append(title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'), field('Kind', k), field('Type', st), field('Width (m)', numInput(o.w, 0.05, setW)), widths)
       if (o.kind === 'door') {
         const row = el('div', 'row2')
         const fs = el('button', 'btn-line sm', 'Flip swing (X)') as HTMLButtonElement
@@ -722,20 +737,20 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         fh.type = 'button'
         fh.onclick = () => editor.flipOpening('hinge')
         row.append(fs, fh)
-        box.append(field('Height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max(1.8, Math.min(project.wallHeight - 0.05, n)); commit() })), row)
+        box.append(field('Height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max(1.8, Math.min(lv().wallHeight - 0.05, n)); commit() })), row)
       } else {
         box.append(
           field('Sill height (m)', numInput(o.sill ?? DEFAULTS.sill, 0.05, (n) => { o.sill = Math.max(0, Math.min((o.head ?? DEFAULTS.head) - 0.3, n)); commit() })),
-          field('Head height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max((o.sill ?? DEFAULTS.sill) + 0.3, Math.min(project.wallHeight - 0.05, n)); commit() })),
+          field('Head height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max((o.sill ?? DEFAULTS.sill) + 0.3, Math.min(lv().wallHeight - 0.05, n)); commit() })),
         )
       }
       box.append(del(`Delete ${o.kind}`, deleteSel))
     } else if (s.kind === 'label' && step !== 6) {
-      const l = project.labels.find((x) => x.id === s.id)
+      const l = lv().labels.find((x) => x.id === s.id)
       if (!l) return
       box.append(title('Room name', roomColor(l.type)), kv('Name', l.name), del('Remove name', deleteSel))
     } else if (s.kind === 'label') {
-      const l = project.labels.find((x) => x.id === s.id)
+      const l = lv().labels.find((x) => x.id === s.id)
       if (!l) return
       const name = document.createElement('input')
       name.type = 'text'; name.value = l.name; name.maxLength = 40
@@ -748,9 +763,10 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   function deleteSel() {
     const s = editor.sel
     if (!s) return
-    if (s.kind === 'wall') project.walls = project.walls.filter((w) => w.id !== s.id)
-    else if (s.kind === 'opening') { const w = project.walls.find((x) => x.id === s.wallId); if (w) w.openings = w.openings.filter((o) => o.id !== s.id) }
-    else if (s.kind === 'label') project.labels = project.labels.filter((l) => l.id !== s.id)
+    const l = lv()
+    if (s.kind === 'wall') l.walls = l.walls.filter((w) => w.id !== s.id)
+    else if (s.kind === 'opening') { const w = l.walls.find((x) => x.id === s.wallId); if (w) w.openings = w.openings.filter((o) => o.id !== s.id) }
+    else if (s.kind === 'label') l.labels = l.labels.filter((x) => x.id !== s.id)
     else return
     editor.sel = null
     commit()
@@ -762,7 +778,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     const f = el('form', 'sheet-card')
     const inp = document.createElement('input')
     inp.type = 'number'; inp.step = '0.01'; inp.min = '0.1'; inp.inputMode = 'decimal'
-    inp.value = (px * project.scale).toFixed(2)
+    inp.value = (px * project.underlay.mPerPx).toFixed(2)
     inp.setAttribute('aria-label', 'Length in metres')
     const row = el('div', 'row')
     const cancel = el('button', 'btn-line sm', 'Cancel') as HTMLButtonElement
@@ -781,8 +797,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       e.preventDefault()
       const v = parseFloat(inp.value)
       if (!(v > 0)) return
-      project.scale = v / px
-      project.scaleNote = `Measured: a ${fmt(v)} m length on the drawing`
+      // the plan stretches with the drawing (see model.rescale)
+      rescale(project, v / px, `Measured: a ${fmt(v)} m length on the drawing`)
       close()
       commit()
       status('Room sizes and the model are now to scale.', { strong: 'Scale set.' })
@@ -802,8 +818,8 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   function buildModel(frame: boolean) {
     if (!viewer) return
     const d = doorsOut.find((x) => x.openingId === project.entrance?.openingId)
-    viewer.build(project, rooms, { ...opts, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null }, frame)
-    const ops = project.walls.flatMap((w) => w.openings)
+    viewer.build(project, rooms, { ...opts, roof: project.roof.style, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null }, frame)
+    const ops = lv().walls.flatMap((w) => w.openings)
     $('projTitle').textContent = project.name
     $('projStats').textContent = `${fmt(rooms.reduce((a, r) => a + r.area, 0), 0)} m² · ${rooms.length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
   }
@@ -819,7 +835,9 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       }
     }
     if (!hudWired) wireHud()
-    rooms = findRooms(project)
+    ;($('roof') as HTMLSelectElement).value = project.roof.style
+    ;($('height') as HTMLSelectElement).value = String(lv().wallHeight)
+    rooms = findRooms(roomPlan())
     refreshCandidates()
     requestAnimationFrame(() => { viewer!.resize(); buildModel(true) })
     status(project.entrance ? 'Press Walk in to start at the front door.' : 'Press Walk in to explore inside.')
@@ -847,14 +865,14 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     for (const [id, key] of toggles) $(id).onchange = (e) => { opts[key] = (e.target as HTMLInputElement).checked; buildModel(false) }
     $('tTurn').onchange = (e) => { v.turntable = (e.target as HTMLInputElement).checked }
     const roofSel = $('roof') as HTMLSelectElement
-    roofSel.replaceChildren(...ROOF_STYLES.map((r) => new Option(r.label, r.id, false, r.id === opts.roof)))
+    roofSel.replaceChildren(...ROOF_STYLES.map((r) => new Option(r.label, r.id)))
     roofSel.onchange = () => {
-      opts.roof = roofSel.value as RoofStyle
-      buildModel(false)
-      if (opts.roof !== 'none' && v.mode === 'orbit') status('Roof on. Choose “No roof” to look inside again.')
+      // the roof is part of the project: saved, and undoable
+      project.roof = { style: roofSel.value as RoofStyle }
+      commit()
+      if (project.roof.style !== 'none' && v.mode === 'orbit') status('Roof on. Choose “No roof” to look inside again.')
     }
-    ;($('height') as HTMLSelectElement).value = String(project.wallHeight)
-    $('height').onchange = (e) => { project.wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit() }
+    $('height').onchange = (e) => { lv().wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit() }
     $('editPlan').onclick = () => goStep(7)
     $('fs').onclick = () => {
       const s = $('studio')
@@ -873,7 +891,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       } catch { status('The 3D file couldn’t be made.') }
     }
     $('save').onclick = async () => {
-      const blob = new Blob([JSON.stringify({ app: 'ramani3d', v: 2, project })], { type: 'application/json' })
+      const blob = new Blob([JSON.stringify(toFile(project))], { type: 'application/json' })
       said(await saveFile(`${slug()}.ramani.json`, blob), 'Project file')
     }
   }
@@ -933,7 +951,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   })
 
   goStep(1)
-  ;(window as unknown as { ramani: unknown }).ramani = { get project() { return project }, get rooms() { return rooms }, get viewer() { return viewer }, editor, goStep }
+  ;(window as unknown as { ramani: unknown }).ramani = { get project() { return project }, get level() { return lv() }, get rooms() { return rooms }, get viewer() { return viewer }, editor, goStep }
 }
 
 function hasWebGL() {

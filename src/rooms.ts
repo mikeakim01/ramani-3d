@@ -1,5 +1,22 @@
-import type { RoomType, Project, Pt, Room } from './types'
+import type { Level, PlanPx, Underlay } from './model'
+import type { RoomLabel, RoomType, Pt, Room, Wall } from './types'
 import { pointAt, dirOf } from './types'
+
+/**
+ * What room finding needs: walls and labels in some plan unit, how many metres one unit is,
+ * and the grid cell (in plan units). Plan reading passes drawing pixels; the app passes metres.
+ */
+export interface RoomPlan { walls: Wall[]; labels: RoomLabel[]; unit: number; cell: number }
+
+/** grid cell as the drawing's long side / 440, at least 2 px (the same grid as before the metre model) */
+const cellPx = (w: number, h: number) => Math.max(2, Math.ceil(Math.max(w, h) / 440))
+
+export const planOfPx = (p: PlanPx): RoomPlan => ({ walls: p.walls, labels: p.labels, unit: p.scale, cell: cellPx(p.imgW, p.imgH) })
+export const planOfLevel = (lv: Level, u: Underlay): RoomPlan => ({
+  walls: lv.walls, labels: lv.labels, unit: 1,
+  // no drawing (blank canvas): 5 cm cells
+  cell: u.w && u.h ? cellPx(u.w, u.h) * u.mPerPx : 0.05,
+})
 
 /**
  * Rooms are the closed spaces between walls. Walls (openings included, so
@@ -7,14 +24,21 @@ import { pointAt, dirOf } from './types'
  * flooded from the sheet edge, and every remaining pocket is a room. A
  * label inside a pocket names it.
  */
-interface Grid { cell: number; GW: number; GH: number; blocked: Uint8Array; comp: Int32Array }
+interface Grid { cell: number; ox: number; oy: number; GW: number; GH: number; blocked: Uint8Array; comp: Int32Array }
 
-function buildGrid(p: Project): Grid {
-  const cell = Math.max(2, Math.ceil(Math.max(p.imgW, p.imgH) / 440))
-  const GW = Math.ceil(p.imgW / cell) + 2, GH = Math.ceil(p.imgH / cell) + 2
+function buildGrid(p: RoomPlan): Grid {
+  const cell = p.cell
+  // the grid covers the walls with a margin, so the outside can be flooded from its edge
+  let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity
+  for (const w of p.walls) for (const q of [w.a, w.b]) { mx0 = Math.min(mx0, q.x - w.t); my0 = Math.min(my0, q.y - w.t); mx1 = Math.max(mx1, q.x + w.t); my1 = Math.max(my1, q.y + w.t) }
+  const pad = cell * 3
+  const ox = Math.min(0, mx0 - pad), oy = Math.min(0, my0 - pad)
+  const GW = Math.ceil((mx1 + pad - ox) / cell) + 2, GH = Math.ceil((my1 + pad - oy) / cell) + 2
   const blocked = new Uint8Array(GW * GH)
   const cx = (i: number) => (i - 1 + 0.5) * cell
-  for (const w of p.walls) {
+  for (const w0 of p.walls) {
+    // work relative to the grid origin
+    const w = { ...w0, a: { x: w0.a.x - ox, y: w0.a.y - oy }, b: { x: w0.b.x - ox, y: w0.b.y - oy } }
     const r = Math.max(w.t / 2, cell * 0.75)
     const x0 = Math.max(0, Math.floor((Math.min(w.a.x, w.b.x) - r) / cell)), x1 = Math.min(GW - 1, Math.ceil((Math.max(w.a.x, w.b.x) + r) / cell) + 2)
     const y0 = Math.max(0, Math.floor((Math.min(w.a.y, w.b.y) - r) / cell)), y1 = Math.min(GH - 1, Math.ceil((Math.max(w.a.y, w.b.y) + r) / cell) + 2)
@@ -30,7 +54,7 @@ function buildGrid(p: Project): Grid {
       }
   }
   const comp = new Int32Array(GW * GH).fill(-1)
-  const g: Grid = { cell, GW, GH, blocked, comp }
+  const g: Grid = { cell, ox, oy, GW, GH, blocked, comp }
   for (let x = 0; x < GW; x++) for (const y of [0, GH - 1]) { const i = y * GW + x; if (!blocked[i] && comp[i] < 0) flood(g, i, 0) }
   for (let y = 0; y < GH; y++) for (const x of [0, GW - 1]) { const i = y * GW + x; if (!blocked[i] && comp[i] < 0) flood(g, i, 0) }
   return g
@@ -54,18 +78,18 @@ function flood(g: Grid, start: number, id: number) {
 }
 
 const cellAt = (g: Grid, x: number, y: number) => {
-  const gx = Math.floor(x / g.cell) + 1, gy = Math.floor(y / g.cell) + 1
+  const gx = Math.floor((x - g.ox) / g.cell) + 1, gy = Math.floor((y - g.oy) / g.cell) + 1
   if (gx < 0 || gy < 0 || gx >= g.GW || gy >= g.GH) return -1
   return gy * g.GW + gx
 }
 
 const TYPE_RANK: RoomType[] = ['living', 'kitchen', 'dining', 'bedroom', 'office', 'bath', 'garage', 'store', 'corridor', 'other']
 
-export function findRooms(p: Project): Room[] {
+export function findRooms(p: RoomPlan): Room[] {
   if (!p.walls.length) return []
   const g = buildGrid(p)
   const { cell, GW, GH, blocked, comp } = g
-  const cellM2 = (cell * p.scale) ** 2
+  const cellM2 = (cell * p.unit) ** 2
   const rooms: Room[] = []
   let nextId = 1
   for (let i = 0; i < GW * GH; i++) {
@@ -108,16 +132,16 @@ export function findRooms(p: Project): Room[] {
       prevY = y
     }
     rects.push(...open.values())
-    const toPx = (v: number) => (v - 1) * cell
+    const toX = (v: number) => g.ox + (v - 1) * cell, toY = (v: number) => g.oy + (v - 1) * cell
     const room: Room = {
       id: `r${id}`,
       name: '',
       type: 'other',
       labelId: null,
-      rects: rects.map((r) => ({ x: toPx(r.x), y: toPx(r.y), w: r.w * cell, h: r.h * cell })),
+      rects: rects.map((r) => ({ x: toX(r.x), y: toY(r.y), w: r.w * cell, h: r.h * cell })),
       area,
-      bbox: { x0: toPx(bx0), y0: toPx(by0), x1: toPx(bx1 + 1), y1: toPx(by1 + 1) },
-      centroid: { x: toPx(sx / cells.length + 0.5), y: toPx(sy / cells.length + 0.5) },
+      bbox: { x0: toX(bx0), y0: toY(by0), x1: toX(bx1 + 1), y1: toY(by1 + 1) },
+      centroid: { x: toX(sx / cells.length + 0.5), y: toY(sy / cells.length + 0.5) },
     }
     // an open-plan space can hold several names: lead with the main room, keep one companion
     const inside = p.labels.filter((l) => {
@@ -132,6 +156,8 @@ export function findRooms(p: Project): Room[] {
       room.name = second ? `${lead.name} + ${second.name}` : lead.name
       room.type = lead.type
       room.labelId = lead.id
+      // named rooms keep their identity across edits: the id follows the label
+      room.id = `room-${lead.id}`
     }
     rooms.push(room)
   }
@@ -142,7 +168,7 @@ export function findRooms(p: Project): Room[] {
 }
 
 /** Fraction of the walls' bounding box that ends up inside closed rooms (0–1). */
-export function roomCoverage(p: Project, rooms: Room[]) {
+export function roomCoverage(p: RoomPlan, rooms: Room[]) {
   if (!p.walls.length) return 0
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
   for (const w of p.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
@@ -154,7 +180,7 @@ export function roomCoverage(p: Project, rooms: Room[]) {
 export interface ExteriorDoor { wallId: string; openingId: string; c: Pt; out: Pt; width: number }
 
 /** Doors with the outside on one side and a room on the other: the candidates for the main entrance. */
-export function exteriorDoors(p: Project): ExteriorDoor[] {
+export function exteriorDoors(p: RoomPlan): ExteriorDoor[] {
   if (!p.walls.length) return []
   const g = buildGrid(p)
   const out: ExteriorDoor[] = []

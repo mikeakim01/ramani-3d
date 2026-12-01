@@ -1,5 +1,5 @@
 import { detectWalls, type DetectResult } from './detect'
-import { findRooms, roomCoverage } from './rooms'
+import { findRooms, planOfPx, roomCoverage } from './rooms'
 import type { Project, Wall } from './types'
 import { DEFAULTS } from './types'
 
@@ -35,8 +35,8 @@ export function learnPlan(src: HTMLCanvasElement | HTMLImageElement, base: Proje
     const med = ts.length ? ts[Math.floor(ts.length / 2)] : 10
     const scaleGuess = Math.min(0.2, Math.max(0.002, DEFAULTS.wallT / med))
     const trial: Project = { ...base, walls: r.walls, scale: base.scaleNote.startsWith('From') ? base.scale : scaleGuess }
-    const rooms = findRooms(trial)
-    const coverage = roomCoverage(trial, rooms)
+    const rooms = findRooms(planOfPx(trial))
+    const coverage = roomCoverage(planOfPx(trial), rooms)
     const noise = r.walls.length > 250 ? 4 : 0
     const score = coverage * 10 + Math.min(rooms.length, 16) * 0.35 + (s === 1 ? 0.05 : 0) - noise
     if (!best || score > best.score) best = { walls: r.walls, sensitivity: s, style: r.style, tried: tries.length, rooms: rooms.length, coverage, scaleGuess, ms: 0, score, variants }

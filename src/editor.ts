@@ -1,4 +1,5 @@
-import type { DoorStyle, Opening, Project, Pt, Room, Wall, WindowStyle } from './types'
+import type { DoorStyle, Opening, Pt, Room, Wall, WindowStyle } from './types'
+import { level, wallsToMetres, type Level, type Project } from './model'
 import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
 
 export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'label' | 'pan' | 'entrance'
@@ -73,21 +74,34 @@ export class Editor {
     new ResizeObserver(() => { if (this.autoFit && this.p && el.clientWidth) { this.fit(); this.render() } }).observe(el)
   }
 
+  /** the level being edited */
+  private get lv(): Level { return level(this.p) }
+  /** metres per drawing pixel */
+  private get m() { return this.p.underlay.mPerPx }
+  /** metres per screen pixel at the current zoom: for snap distances, handles and line widths */
+  private get u() { return this.m / this.z }
+
+  /**
+   * The drawing sits in the stage at its own pixel size; the overlay on top is drawn in METRES
+   * (its viewBox is the drawing's size in metres), so the model needs no conversion to draw.
+   */
   setProject(p: Project, rooms: Room[], fit = false) {
-    const imgChanged = this.p?.image !== p.image
+    const imgChanged = this.p?.underlay.image !== p.underlay.image
+    if (imgChanged) this.ink = null
     this.p = p
     this.rooms = rooms
+    const { w, h, image, mPerPx } = p.underlay
     if (imgChanged) {
-      if (p.image) this.img.src = p.image
+      if (image) this.img.src = image
       else this.img.removeAttribute('src')
     }
-    this.img.style.width = `${p.imgW}px`
-    this.img.style.height = `${p.imgH}px`
-    this.svg.setAttribute('viewBox', `0 0 ${p.imgW} ${p.imgH}`)
-    this.svg.setAttribute('width', String(p.imgW))
-    this.svg.setAttribute('height', String(p.imgH))
-    this.svg.style.width = `${p.imgW}px`
-    this.svg.style.height = `${p.imgH}px`
+    this.img.style.width = `${w}px`
+    this.img.style.height = `${h}px`
+    this.svg.setAttribute('viewBox', `0 0 ${w * mPerPx} ${h * mPerPx}`)
+    this.svg.setAttribute('width', String(w))
+    this.svg.setAttribute('height', String(h))
+    this.svg.style.width = `${w}px`
+    this.svg.style.height = `${h}px`
     if (fit) this.fit()
     this.render()
   }
@@ -125,9 +139,10 @@ export class Editor {
     if (!this.p) return
     this.autoFit = true
     const W = this.el.clientWidth || 600, H = this.el.clientHeight || 400
-    this.z = Math.min(W / this.p.imgW, H / this.p.imgH) * 0.94
-    this.tx = (W - this.p.imgW * this.z) / 2
-    this.ty = (H - this.p.imgH * this.z) / 2
+    const { w, h } = this.p.underlay
+    this.z = Math.min(W / w, H / h) * 0.94
+    this.tx = (W - w * this.z) / 2
+    this.ty = (H - h * this.z) / 2
     this.apply()
   }
   zoomBy(f: number, cx = this.el.clientWidth / 2, cy = this.el.clientHeight / 2) {
@@ -143,16 +158,16 @@ export class Editor {
     this.el.style.setProperty('--z', String(this.z))
   }
 
-  private toImg(e: { clientX: number; clientY: number }): Pt {
+  /** pointer → plan position in metres */
+  private toPlan(e: { clientX: number; clientY: number }): Pt {
     const r = this.el.getBoundingClientRect()
-    return { x: (e.clientX - r.left - this.tx) / this.z, y: (e.clientY - r.top - this.ty) / this.z }
+    return { x: ((e.clientX - r.left - this.tx) / this.z) * this.m, y: ((e.clientY - r.top - this.ty) / this.z) * this.m }
   }
 
   // ---------------------------------------------------------------- render
   render() {
     if (!this.p) return
-    const p = this.p
-    const sw = 1 / this.z
+    const sw = this.u
     const parts: string[] = []
     // rooms (tint)
     parts.push('<g class="rooms">')
@@ -163,7 +178,7 @@ export class Editor {
       parts.push('</g>')
     }
     parts.push('</g><g class="walls">')
-    for (const w of p.walls) {
+    for (const w of this.lv.walls) {
       const on = this.sel?.kind === 'wall' && this.sel.id === w.id ? ' on' : ''
       parts.push(`<line class="wall${on}" data-wall="${w.id}" x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke-width="${Math.max(w.t, 3 * sw)}"/>`)
       for (const o of w.openings) {
@@ -177,14 +192,14 @@ export class Editor {
       if (on) for (const q of [w.a, w.b]) parts.push(`<circle class="handle" cx="${q.x}" cy="${q.y}" r="${7 * sw}" stroke-width="${2 * sw}"/>`)
     }
     // main entrance marker
-    for (const w of p.walls) for (const o of w.openings) {
+    for (const w of this.lv.walls) for (const o of w.openings) {
       if (o.id !== this.entranceId && !this.candidates.has(o.id)) continue
       const c = pointAt(w, o.at)
       const main = o.id === this.entranceId
       parts.push(`<g class="ent-mark${main ? ' main' : ''}" data-op="${o.id}" data-wall="${w.id}"><circle cx="${c.x}" cy="${c.y}" r="${Math.max(o.w * 0.75, 16 * sw)}" stroke-width="${2.5 * sw}"/>${main ? `<text x="${c.x}" y="${c.y - Math.max(o.w * 0.75, 16 * sw) - 6 * sw}" font-size="${12 * sw}" stroke-width="${3 * sw}">ENTRANCE</text>` : ''}</g>`)
     }
     parts.push('</g><g class="labels">')
-    for (const l of p.labels) {
+    for (const l of this.lv.labels) {
       const on = this.sel?.kind === 'label' && this.sel.id === l.id ? ' on' : ''
       const fs = 13 * sw
       parts.push(`<g class="lbl${on}" data-label="${l.id}" transform="translate(${l.p.x},${l.p.y})"><circle r="${5 * sw}" stroke-width="${1.5 * sw}" fill="${roomColor(l.type)}"/><text x="${8 * sw}" y="${4 * sw}" font-size="${fs}" stroke-width="${3 * sw}">${esc(l.name)}</text></g>`)
@@ -216,7 +231,7 @@ export class Editor {
         this.draft.innerHTML = ''
         return
       }
-      const q = this.toImg(e)
+      const q = this.toPlan(e)
       const now = performance.now()
       const dbl = now - this.lastDown.t < 380 && Math.hypot(e.clientX - this.lastDown.x, e.clientY - this.lastDown.y) < 8
       this.lastDown = { t: dbl ? 0 : now, x: e.clientX, y: e.clientY }
@@ -270,8 +285,8 @@ export class Editor {
           if (this.chainLast) {
             // next point of a run: add a wall; clicking the start (or the same point) ends the run
             const b = this.ortho(this.chainLast, this.snap(q).p, e.shiftKey)
-            const closes = this.chainStart && Math.hypot(b.x - this.chainStart.x, b.y - this.chainStart.y) < 10 / this.z
-            if (Math.hypot(b.x - this.chainLast.x, b.y - this.chainLast.y) * this.p.scale > 0.2) {
+            const closes = this.chainStart && Math.hypot(b.x - this.chainStart.x, b.y - this.chainStart.y) < 10 * this.u
+            if (Math.hypot(b.x - this.chainLast.x, b.y - this.chainLast.y) > 0.2) {
               this.addWall(this.chainLast, closes ? { ...this.chainStart! } : b)
               this.chainLast = closes ? null : b
               if (closes) this.chainStart = null
@@ -290,7 +305,7 @@ export class Editor {
         case 'trace': {
           const w = this.traceAt(q)
           if (!w) { this.onHint('No wall line found there. Click on the dark wall line itself.'); return }
-          this.p.walls.push(w)
+          this.lv.walls.push(w)
           this.onChange('commit')
           this.select({ kind: 'wall', id: w.id })
           return
@@ -312,7 +327,7 @@ export class Editor {
           const d = Math.hypot(q.x - this.scaleA.x, q.y - this.scaleA.y)
           this.drawScale(this.scaleA, q)
           this.scaleA = null
-          if (d > 4) this.onScalePicked(d)
+          if (d / this.u > 4) this.onScalePicked(d / this.m)
           return
         }
         case 'entrance': {
@@ -320,11 +335,11 @@ export class Editor {
           if (mark && this.candidates.has(mark.dataset.op!)) { this.onPickEntrance(mark.dataset.wall!, mark.dataset.op!); return }
           // nearest candidate door within reach
           let best: { w: string; o: string; d: number } | null = null
-          for (const w of this.p.walls) for (const o of w.openings) {
+          for (const w of this.lv.walls) for (const o of w.openings) {
             if (!this.candidates.has(o.id)) continue
             const c = pointAt(w, o.at)
             const d = Math.hypot(c.x - q.x, c.y - q.y)
-            if (d < Math.max(o.w, 40 / this.z) && (!best || d < best.d)) best = { w: w.id, o: o.id, d }
+            if (d < Math.max(o.w, 40 * this.u) && (!best || d < best.d)) best = { w: w.id, o: o.id, d }
           }
           if (best) this.onPickEntrance(best.w, best.o)
           else this.drag = { type: 'pan', x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty }
@@ -332,7 +347,7 @@ export class Editor {
         }
         case 'label': {
           const l = { id: uid('l'), p: q, name: 'Room', type: 'other' as const }
-          this.p.labels.push(l)
+          this.lv.labels.push(l)
           this.onChange('commit')
           this.select({ kind: 'label', id: l.id })
           return
@@ -350,7 +365,7 @@ export class Editor {
         this.zoomBy(nz / this.z, this.pinch.cx, this.pinch.cy)
         return
       }
-      const q = this.toImg(e)
+      const q = this.toPlan(e)
       if (this.tool === 'scale' && this.scaleA) { this.drawScale(this.scaleA, q); return }
       const d = this.drag
       if (!d) {
@@ -385,7 +400,7 @@ export class Editor {
         const o = w.openings.find((x) => x.id === d.id)!
         const L = len(w)
         const sNow = Math.max(0, Math.min(L, projectOnSeg(q, w.a, w.b).s))
-        const min = 0.3 / this.p.scale
+        const min = 0.3
         let lo = Math.min(d.fixed, sNow), hi = Math.max(d.fixed, sNow)
         if (hi - lo < min) { if (d.end === 'a') lo = hi - min; else hi = lo + min }
         // don't run into neighbouring openings
@@ -405,20 +420,20 @@ export class Editor {
         const L = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) || 1
         const nx = -(d.b.y - d.a.y) / L, ny = (d.b.x - d.a.x) / L
         const off = (q.x - d.q0.x) * nx + (q.y - d.q0.y) * ny
-        if (!d.moved && Math.abs(off) * this.z < 4) return
+        if (!d.moved && Math.abs(off) / this.u < 4) return
         d.moved = true
         w.a = { x: d.a.x + nx * off, y: d.a.y + ny * off }
         w.b = { x: d.b.x + nx * off, y: d.b.y + ny * off }
         for (const l of d.linked) l.w[l.end] = { x: l.p.x + nx * off, y: l.p.y + ny * off }
         this.onChange('live')
-        this.draft.innerHTML = `<g class="measure-tag"><rect x="${(w.a.x + w.b.x) / 2 - 34 / this.z}" y="${(w.a.y + w.b.y) / 2 - 26 / this.z}" width="${68 / this.z}" height="${16 / this.z}" rx="${2 / this.z}"/><text x="${(w.a.x + w.b.x) / 2}" y="${(w.a.y + w.b.y) / 2 - 17 / this.z}" font-size="${12 / this.z}">${off >= 0 ? '+' : '−'}${Math.abs(off * this.p.scale).toFixed(2)} m</text></g>`
+        this.draft.innerHTML = `<g class="measure-tag"><rect x="${(w.a.x + w.b.x) / 2 - 34 * this.u}" y="${(w.a.y + w.b.y) / 2 - 26 * this.u}" width="${68 * this.u}" height="${16 * this.u}" rx="${2 * this.u}"/><text x="${(w.a.x + w.b.x) / 2}" y="${(w.a.y + w.b.y) / 2 - 17 * this.u}" font-size="${12 * this.u}">${off >= 0 ? '+' : '−'}${Math.abs(off).toFixed(2)} m</text></g>`
       } else if (d.type === 'opening') {
         const w = this.wall(d.wallId)!
         const o = w.openings.find((x) => x.id === d.id)!
         o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, projectOnSeg(q, w.a, w.b).s))
         this.onChange('live')
       } else if (d.type === 'label') {
-        const l = this.p.labels.find((x) => x.id === d.id)!
+        const l = this.lv.labels.find((x) => x.id === d.id)!
         l.p = q
         this.render()
       }
@@ -431,19 +446,19 @@ export class Editor {
       this.drag = null
       if (!d || !this.p) return
       if (d.type === 'wall') {
-        const b = this.ortho(d.a, this.snap(this.toImg(e)).p, e.shiftKey)
+        const b = this.ortho(d.a, this.snap(this.toPlan(e)).p, e.shiftKey)
         this.draft.innerHTML = ''
         const clicked = Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5
         if (clicked) {
           // a click (no drag) starts a run of walls: click point to point
           this.chainStart = this.chainLast = d.a
-          this.drawWallDraft(this.toImg(e), e.shiftKey)
-        } else if (Math.hypot(b.x - d.a.x, b.y - d.a.y) * this.p.scale > 0.2) {
+          this.drawWallDraft(this.toPlan(e), e.shiftKey)
+        } else if (Math.hypot(b.x - d.a.x, b.y - d.a.y) > 0.2) {
           const w = this.addWall(d.a, b)
           this.select({ kind: 'wall', id: w.id })
         }
       } else if (d.type === 'room') {
-        const b = this.snap(this.toImg(e)).p
+        const b = this.snap(this.toPlan(e)).p
         this.draft.innerHTML = ''
         this.addRoom(d.a, b)
       } else if (d.type === 'move') {
@@ -459,13 +474,13 @@ export class Editor {
     el.addEventListener('pointercancel', up)
   }
 
-  private wall(id: string) { return this.p.walls.find((w) => w.id === id) }
+  private wall(id: string) { return this.lv.walls.find((w) => w.id === id) }
 
   private hitWall(q: Pt, extra = 6) {
     let best: { w: Wall; d: number; s: number } | null = null
-    for (const w of this.p.walls) {
+    for (const w of this.lv.walls) {
       const pr = projectOnSeg(q, w.a, w.b)
-      if (pr.d <= Math.max(w.t / 2, 4 / this.z) + extra / this.z && (!best || pr.d < best.d)) best = { w, d: pr.d, s: pr.s }
+      if (pr.d <= Math.max(w.t / 2, 4 * this.u) + extra * this.u && (!best || pr.d < best.d)) best = { w, d: pr.d, s: pr.s }
     }
     return best
   }
@@ -475,16 +490,16 @@ export class Editor {
    * (T-junctions); lining up with wall ends across or down (with a guide line).
    */
   private snap(q: Pt, skip?: string): Snap {
-    const r = 12 / this.z
+    const r = 12 * this.u
     let best: Pt | null = null, bd = r
-    for (const w of this.p.walls) {
+    for (const w of this.lv.walls) {
       if (w.id === skip) continue
       for (const e of [w.a, w.b]) { const d = Math.hypot(e.x - q.x, e.y - q.y); if (d < bd) { bd = d; best = e } }
     }
     if (best) return { p: { ...best }, kind: 'end', guides: [] }
     let on: Pt | null = null
     bd = r
-    for (const w of this.p.walls) {
+    for (const w of this.lv.walls) {
       if (w.id === skip) continue
       const pr = projectOnSeg(q, w.a, w.b)
       if (pr.d < bd) { bd = pr.d; on = pointAt(w, pr.s) }
@@ -494,7 +509,7 @@ export class Editor {
     const p = { ...q }
     const guides: [Pt, Pt][] = []
     let bx = r, by = r, gx: Pt | null = null, gy: Pt | null = null
-    for (const w of this.p.walls) {
+    for (const w of this.lv.walls) {
       if (w.id === skip) continue
       for (const e of [w.a, w.b]) {
         if (Math.abs(e.x - q.x) < bx) { bx = Math.abs(e.x - q.x); p.x = e.x; gx = e }
@@ -507,7 +522,7 @@ export class Editor {
   }
 
   private guidesSvg(sn: Snap) {
-    const sw = 1 / this.z
+    const sw = this.u
     const g = sn.guides.map(([a, b]) => `<line class="guide" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${1.2 * sw}" stroke-dasharray="${6 * sw} ${4 * sw}"/>`).join('')
     const mark = sn.kind === 'end'
       ? `<rect class="snap-mark" x="${sn.p.x - 6 * sw}" y="${sn.p.y - 6 * sw}" width="${12 * sw}" height="${12 * sw}" stroke-width="${2 * sw}"/>`
@@ -518,8 +533,8 @@ export class Editor {
   }
 
   private measureSvg(a: Pt, b: Pt) {
-    const sw = 1 / this.z
-    const m = Math.hypot(b.x - a.x, b.y - a.y) * this.p.scale
+    const sw = this.u
+    const m = Math.hypot(b.x - a.x, b.y - a.y)
     if (m < 0.05) return ''
     const t = `${m.toFixed(2)} m`
     const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 - 12 * sw
@@ -533,22 +548,22 @@ export class Editor {
     if (from) {
       const b = this.ortho(from, sn.p, free)
       html += `<line class="wall draft" x1="${from.x}" y1="${from.y}" x2="${b.x}" y2="${b.y}" stroke-width="${this.defaultT()}"/>` + this.measureSvg(from, b)
-      if (this.chainStart && this.chainLast) html += `<circle class="chain-start" cx="${this.chainStart.x}" cy="${this.chainStart.y}" r="${8 / this.z}" stroke-width="${2 / this.z}"/>`
+      if (this.chainStart && this.chainLast) html += `<circle class="chain-start" cx="${this.chainStart.x}" cy="${this.chainStart.y}" r="${8 * this.u}" stroke-width="${2 * this.u}"/>`
     }
     this.draft.innerHTML = html + this.guidesSvg(sn)
   }
 
   private drawRoomDraft(a: Pt, b: Pt) {
-    const sw = 1 / this.z
+    const sw = this.u
     const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y)
-    const t = `${(w * this.p.scale).toFixed(2)} × ${(h * this.p.scale).toFixed(2)} m · ${(w * h * this.p.scale ** 2).toFixed(1)} m²`
+    const t = `${w.toFixed(2)} × ${h.toFixed(2)} m · ${(w * h).toFixed(1)} m²`
     this.draft.innerHTML = `<rect class="room-draft" x="${x0}" y="${y0}" width="${w}" height="${h}" stroke-width="${this.defaultT()}"/>` +
       `<g class="measure-tag"><rect x="${x0 + w / 2 - (t.length * 3.6 + 6) * sw}" y="${y0 + h / 2 - 9 * sw}" width="${(t.length * 7.2 + 12) * sw}" height="${16 * sw}" rx="${2 * sw}"/><text x="${x0 + w / 2}" y="${y0 + h / 2 + 3 * sw}" font-size="${12 * sw}">${t}</text></g>`
   }
 
   private addWall(a: Pt, b: Pt) {
     const w: Wall = { id: uid('w'), a: { ...a }, b: { ...b }, t: this.defaultT(), openings: [] }
-    this.p.walls.push(w)
+    this.lv.walls.push(w)
     this.onChange('commit')
     return w
   }
@@ -556,7 +571,7 @@ export class Editor {
   /** Room tool: four walls around a rectangle (skipping sides an existing wall already covers) and a name tag. */
   private addRoom(a: Pt, b: Pt) {
     const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y)
-    if ((x1 - x0) * this.p.scale < 0.6 || (y1 - y0) * this.p.scale < 0.6) return
+    if (x1 - x0 < 0.6 || y1 - y0 < 0.6) return
     const sides: [Pt, Pt][] = [[{ x: x0, y: y0 }, { x: x1, y: y0 }], [{ x: x1, y: y0 }, { x: x1, y: y1 }], [{ x: x1, y: y1 }, { x: x0, y: y1 }], [{ x: x0, y: y1 }, { x: x0, y: y0 }]]
     let added = 0
     for (const [p, q] of sides) {
@@ -565,19 +580,19 @@ export class Editor {
       // the part of this side that an existing wall runs along (same line, overlapping span)
       const ux = (q.x - p.x) / L, uy = (q.y - p.y) / L
       let covered = 0
-      for (const w of this.p.walls) {
+      for (const w of this.lv.walls) {
         const off = (pt: Pt) => Math.abs((pt.x - p.x) * uy - (pt.y - p.y) * ux)
-        const tol = w.t / 2 + 3 / this.z
+        const tol = w.t / 2 + 3 * this.u
         if (off(w.a) > tol || off(w.b) > tol) continue
         const ta = (w.a.x - p.x) * ux + (w.a.y - p.y) * uy, tb = (w.b.x - p.x) * ux + (w.b.y - p.y) * uy
         covered += Math.max(0, Math.min(L, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)))
       }
       if (covered >= L * 0.9) continue
-      this.p.walls.push({ id: uid('w'), a: p, b: q, t: this.defaultT(), openings: [] })
+      this.lv.walls.push({ id: uid('w'), a: p, b: q, t: this.defaultT(), openings: [] })
       added++
     }
     const l = { id: uid('l'), p: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, name: 'Room', type: 'other' as const }
-    this.p.labels.push(l)
+    this.lv.labels.push(l)
     this.onChange('commit')
     this.select({ kind: 'label', id: l.id })
     return added
@@ -591,12 +606,12 @@ export class Editor {
     const hit = this.hitWall(q, 14)
     if (!hit) return null
     const L = len(hit.w)
-    const width = Math.min(L - 4, (kind === 'door' ? this.opts.doorW : this.opts.windowW) / this.p.scale)
-    if (width < 6) return null
-    const gap = 0.05 / this.p.scale
+    const width = Math.min(L - 0.05, kind === 'door' ? this.opts.doorW : this.opts.windowW)
+    if (width < 0.2) return null
+    const gap = 0.05
     const busy = hit.w.openings.map((o) => [o.at - o.w / 2 - gap, o.at + o.w / 2 + gap] as const)
     const clash = (at: number) => busy.some(([a, b]) => at + width / 2 > a && at - width / 2 < b)
-    const lo = width / 2 + 1, hi = L - width / 2 - 1
+    const lo = width / 2 + 0.02, hi = L - width / 2 - 0.02
     let at = Math.max(lo, Math.min(hi, hit.s))
     if (clash(at)) {
       // nearest free spot either side
@@ -611,7 +626,7 @@ export class Editor {
     const pl = this.placeOpening(q, kind)
     if (!pl) { this.draft.innerHTML = ''; return }
     const a = pointAt(pl.wall, pl.at - pl.w / 2), b = pointAt(pl.wall, pl.at + pl.w / 2)
-    this.draft.innerHTML = `<line class="op ghost ${kind}${pl.blocked ? ' blocked' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(pl.wall.t + 4 / this.z, 7 / this.z)}"/>` + this.measureSvg(a, b)
+    this.draft.innerHTML = `<line class="op ghost ${kind}${pl.blocked ? ' blocked' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(pl.wall.t + 4 * this.u, 7 * this.u)}"/>` + this.measureSvg(a, b)
   }
 
   /** walls run in 15° steps (so across, down and 45° are easy); Shift draws at any angle */
@@ -631,9 +646,9 @@ export class Editor {
   }
 
   defaultT() {
-    if (this.opts.wallT) return this.opts.wallT / this.p.scale
-    const ts = this.p.walls.map((w) => w.t).sort((a, b) => a - b)
-    return ts.length ? ts[Math.floor(ts.length / 2)] : DEFAULTS.wallT / this.p.scale
+    if (this.opts.wallT) return this.opts.wallT
+    const ts = this.lv.walls.map((w) => w.t).sort((a, b) => a - b)
+    return ts.length ? ts[Math.floor(ts.length / 2)] : DEFAULTS.wallT
   }
 
   /** Plan symbol for an opening: door swing arcs, sliding track, or window panes. */
@@ -643,7 +658,7 @@ export class Editor {
     const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L
     const nx = -uy, ny = ux
     const P = (s: number, v: number) => `${w.a.x + ux * s + nx * v},${w.a.y + uy * s + ny * v}`
-    const st = styleOf(o, this.p.scale)
+    const st = styleOf(o)
     const s0 = o.at - o.w / 2, s1 = o.at + o.w / 2
     const side = o.side ?? 1
     const f = w.t / 2
@@ -672,11 +687,11 @@ export class Editor {
   /** Other walls' ends that touch this wall, so they can follow when it moves. */
   private joinedEnds(w: Wall) {
     const out: { w: Wall; end: 'a' | 'b'; p: Pt }[] = []
-    for (const o of this.p.walls) {
+    for (const o of this.lv.walls) {
       if (o === w) continue
       for (const end of ['a', 'b'] as const) {
         const pr = projectOnSeg(o[end], w.a, w.b)
-        if (pr.d <= Math.max(w.t, o.t) * 0.75 + 1) out.push({ w: o, end, p: { ...o[end] } })
+        if (pr.d <= Math.max(w.t, o.t) * 0.75 + 0.02) out.push({ w: o, end, p: { ...o[end] } })
       }
     }
     return out
@@ -696,13 +711,13 @@ export class Editor {
   /** Split a wall in two at distance `s` from its start (moved clear of any opening). */
   splitWall(w: Wall, s: number) {
     const L = len(w)
-    for (const o of w.openings) if (s > o.at - o.w / 2 && s < o.at + o.w / 2) s = s < o.at ? o.at - o.w / 2 - 1 : o.at + o.w / 2 + 1
-    if (s < 4 || s > L - 4) return
+    for (const o of w.openings) if (s > o.at - o.w / 2 && s < o.at + o.w / 2) s = s < o.at ? o.at - o.w / 2 - 0.01 : o.at + o.w / 2 + 0.01
+    if (s < 0.05 || s > L - 0.05) return
     const mid = pointAt(w, s)
     const w2: Wall = { id: uid('w'), a: { ...mid }, b: { ...w.b }, t: w.t, openings: w.openings.filter((o) => o.at > s).map((o) => ({ ...o, at: o.at - s })) }
     w.openings = w.openings.filter((o) => o.at < s)
     w.b = { ...mid }
-    this.p.walls.push(w2)
+    this.lv.walls.push(w2)
     this.onChange('commit')
     this.select({ kind: 'wall', id: w2.id })
     this.onHint('Wall split in two. Drag either part, or delete one.')
@@ -723,23 +738,26 @@ export class Editor {
    * Trace: from a click on a drawn wall, find its run and thickness in the drawing and
    * return a wall along its centre, with ends snapped onto existing walls.
    */
-  private traceAt(q: Pt): Wall | null {
+  private traceAt(qm: Pt): Wall | null {
+    // the drawing is read in its own pixels; the wall comes back in metres
+    const m = this.m
+    const q = { x: qm.x / m, y: qm.y / m }
     if (!this.ink) {
-      const W = this.p.imgW, H = this.p.imgH
+      const W = this.p.underlay.w, H = this.p.underlay.h
       const c = document.createElement('canvas')
       c.width = W; c.height = H
       const g = c.getContext('2d', { willReadFrequently: true })!
       g.drawImage(this.img, 0, 0, W, H)
       const d = g.getImageData(0, 0, W, H).data
-      const m = new Uint8Array(W * H)
-      for (let i = 0; i < m.length; i++) m[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2] < 128 && d[i * 4 + 3] > 64 ? 1 : 0
-      this.ink = { m, W, H }
+      const mask = new Uint8Array(W * H)
+      for (let i = 0; i < mask.length; i++) mask[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2] < 128 && d[i * 4 + 3] > 64 ? 1 : 0
+      this.ink = { m: mask, W, H }
     }
-    const { m, W, H } = this.ink
-    const ink = (x: number, y: number) => { const xi = Math.round(x), yi = Math.round(y); return xi >= 0 && yi >= 0 && xi < W && yi < H && m[yi * W + xi] === 1 }
+    const { m: inkM, W, H } = this.ink
+    const ink = (x: number, y: number) => { const xi = Math.round(x), yi = Math.round(y); return xi >= 0 && yi >= 0 && xi < W && yi < H && inkM[yi * W + xi] === 1 }
     // start on ink: nearest dark pixel within a few screen px
     let sx = -1, sy = -1
-    const r0 = Math.max(2, Math.round(5 / this.z))
+    const r0 = Math.max(2, Math.round(5 * this.u))
     for (let r = 0; r <= r0 && sx < 0; r++) for (let dy = -r; dy <= r && sx < 0; dy++) for (let dx = -r; dx <= r; dx++) if (ink(q.x + dx, q.y + dy)) { sx = q.x + dx; sy = q.y + dy; break }
     if (sx < 0) return null
     const run = (x: number, y: number, ux: number, uy: number, max: number) => { let n = 0; while (n < max && ink(x + ux * (n + 1), y + uy * (n + 1))) n++; return n }
@@ -753,7 +771,7 @@ export class Editor {
     const T = thick.n
     // walk along the wall while it stays this thick; at a crossing wall, end in its middle;
     // across a gap (door or window) keep going if the same wall carries on within 3 m
-    const maxGap = 3 / this.p.scale
+    const maxGap = 3 / m
     const thickAt = (sv: number) => {
       const x = horiz ? sv : c0, y = horiz ? c0 : sv
       if (!ink(x, y)) return 0
@@ -770,7 +788,7 @@ export class Editor {
           // look ahead for the wall to carry on
           let j = 1
           while (j <= maxGap) { const kk = thickAt(ns + dir * j); if (kk >= T * 0.6 && kk <= T * 1.6 && thickAt(ns + dir * (j + 2)) >= T * 0.6) break; j++ }
-          if (j > maxGap || j * this.p.scale < 0.25) break
+          if (j > maxGap || j * m < 0.25) break
           gaps.push(dir > 0 ? { g0: lastGood, g1: ns + j } : { g0: ns - j, g1: lastGood })
           sv = ns + dir * j
           lastGood = sv
@@ -791,12 +809,13 @@ export class Editor {
       return crossStart >= 0 ? (crossStart + sv) / 2 : lastGood
     }
     const s0 = along(-1), s1 = along(1)
-    if (Math.abs(s1 - s0) * this.p.scale < 0.2) return null
+    if (Math.abs(s1 - s0) * m < 0.2) return null
     let a: Pt = horiz ? { x: s0, y: c0 } : { x: c0, y: s0 }
     let b: Pt = horiz ? { x: s1, y: c0 } : { x: c0, y: s1 }
-    const sa = this.snap(a), sb = this.snap(b)
-    if (sa.kind === 'end' || sa.kind === 'wall') a = horiz ? { x: sa.p.x, y: c0 } : { x: c0, y: sa.p.y }
-    if (sb.kind === 'end' || sb.kind === 'wall') b = horiz ? { x: sb.p.x, y: c0 } : { x: c0, y: sb.p.y }
+    // snap the ends onto existing walls (snapping works in metres)
+    const sa = this.snap({ x: a.x * m, y: a.y * m }), sb = this.snap({ x: b.x * m, y: b.y * m })
+    if (sa.kind === 'end' || sa.kind === 'wall') a = horiz ? { x: sa.p.x / m, y: c0 } : { x: c0, y: sa.p.y / m }
+    if (sb.kind === 'end' || sb.kind === 'wall') b = horiz ? { x: sb.p.x / m, y: c0 } : { x: c0, y: sb.p.y / m }
     // gaps become openings: thin lines along the gap mean a window, otherwise a door
     const start = horiz ? a.x : a.y
     const openings: Opening[] = gaps.map(({ g0, g1 }): Opening => {
@@ -809,17 +828,17 @@ export class Editor {
       const w = g1 - g0
       return win
         ? { id: uid('o'), kind: 'window', at: (g0 + g1) / 2 - start, w, style: 'casement', sill: DEFAULTS.sill, head: DEFAULTS.head }
-        : { id: uid('o'), kind: 'door', at: (g0 + g1) / 2 - start, w, style: w * this.p.scale > 1.25 ? 'double' : 'single', hinge: 'a', side: 1 }
+        : { id: uid('o'), kind: 'door', at: (g0 + g1) / 2 - start, w, style: w * m > 1.25 ? 'double' : 'single', hinge: 'a', side: 1 }
     }).filter((o) => o.at - o.w / 2 >= 0 && o.at + o.w / 2 <= Math.abs((horiz ? b.x : b.y) - start))
     if (s0 > s1) return null
-    return { id: uid('w'), a, b, t: T, openings }
+    return wallsToMetres([{ id: uid('w'), a, b, t: T, openings }], m)[0]
   }
 
   /** short message for the status line */
   onHint: (text: string) => void = () => {}
 
   private drawScale(a: Pt, b: Pt) {
-    const sw = 1 / this.z
+    const sw = this.u
     this.draft.innerHTML = `<line class="scale-line" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${2.5 * sw}"/><circle class="scale-pt" cx="${a.x}" cy="${a.y}" r="${6 * sw}"/><circle class="scale-pt" cx="${b.x}" cy="${b.y}" r="${6 * sw}"/>`
   }
 }

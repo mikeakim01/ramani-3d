@@ -39,11 +39,14 @@ export const DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2, 1.5, 1.8, 2.4]
 export const WINDOW_WIDTHS = [0.6, 0.9, 1.2, 1.5, 1.8, 2.4]
 export const WALL_THICKNESS = [{ m: 0.23, label: '23 cm · external' }, { m: 0.15, label: '15 cm' }, { m: 0.115, label: '11.5 cm · internal' }]
 
-/** The style an opening is drawn and built with (defaults for older projects). */
-export function styleOf(o: Opening, scale: number): DoorStyle | WindowStyle {
+/**
+ * The style an opening is drawn and built with (defaults for older projects).
+ * `mPerUnit` converts the opening's width to metres: 1 for the metre model, the scale for a pixel plan.
+ */
+export function styleOf(o: Opening, mPerUnit = 1): DoorStyle | WindowStyle {
   if (o.style) return o.style
   if (o.kind === 'window') return 'casement'
-  return o.w * scale > 1.25 ? 'double' : 'single'
+  return o.w * mPerUnit > 1.25 ? 'double' : 'single'
 }
 
 export interface Wall {
@@ -108,7 +111,8 @@ export interface Project {
   entrance: { wallId: string; openingId: string } | null
 }
 
-export const emptyProject = (): Project => ({
+/** An empty plan in drawing pixels (plan reading works on these). */
+export const emptyPlanPx = (): Project => ({
   name: 'Untitled plan',
   image: null,
   imgW: 1000,

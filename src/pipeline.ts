@@ -4,7 +4,7 @@ import { learnPlan } from './learn'
 import { readText, type TextBox } from './ocr'
 import { interpret, scaleFromText } from './labels'
 import { buildMatchRef, overlayImage, scoreCandidate, type MatchRef, type MatchScore } from './match'
-import { exteriorDoors, findRooms } from './rooms'
+import { exteriorDoors, findRooms, planOfPx } from './rooms'
 import { DEFAULTS, len, uid, type Project, type Wall } from './types'
 
 /**
@@ -108,7 +108,7 @@ export async function runPipeline(
       if (signal.aborted) throw { code: 'cancelled' }
       const read = interpret(texts)
       if (read.labels.length) project = { ...project, labels: read.labels }
-      const sc = scaleFromText(read, project, findRooms(project), project.scale)
+      const sc = scaleFromText(read, project, findRooms(planOfPx(project)), project.scale)
       if (sc) {
         project = { ...project, scale: sc.scale, scaleNote: `Read ${sc.note} — check it` }
         scaleFrom = 'text'
@@ -236,7 +236,7 @@ export async function runPipeline(
   for (const a of attempts) a.best = a.key === best.key
   let out = best.project
   if (!out.entrance || !out.walls.some((w) => w.id === out.entrance!.wallId)) {
-    const doors = exteriorDoors(out)
+    const doors = exteriorDoors(planOfPx(out))
     const d = [...doors].sort((a, b) => b.width - a.width || b.c.y - a.c.y)[0]
     out = { ...out, entrance: d ? { wallId: d.wallId, openingId: d.openingId } : null }
   }
@@ -304,7 +304,7 @@ function fromSpec(key: Cand['key'], spec: PlanSpec, base: Project, wallT: number
     if (w && o && kept.includes(w)) entrance = { wallId: w.id, openingId: o.id }
   }
   const project: Project = { ...base, walls: kept, entrance }
-  const rooms = findRooms(project)
+  const rooms = findRooms(planOfPx(project))
   return { key, project, spec, match: scoreCandidate(ref, project, rooms) }
 }
 
