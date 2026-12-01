@@ -13,9 +13,10 @@ class Mem {
   removeItem(k: string) { this.m.delete(k) }
 }
 
+const g = globalThis as unknown as { indexedDB?: IDBFactory; localStorage: Mem }
 beforeEach(() => {
-  ;(globalThis as any).indexedDB = new IDBFactory()
-  ;(globalThis as any).localStorage = new Mem()
+  g.indexedDB = new IDBFactory()
+  g.localStorage = new Mem()
 })
 
 const project = () => readProject(demoV2())
@@ -53,7 +54,7 @@ describe('autosave (IndexedDB)', () => {
   })
 
   it('reports a readable reason when the browser refuses to store', async () => {
-    ;(globalThis as any).indexedDB = undefined
+    g.indexedDB = undefined
     await expect(storage.save(project(), 3)).rejects.toThrow(/blocked autosave/)
   })
 

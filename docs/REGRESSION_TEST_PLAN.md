@@ -19,34 +19,41 @@ python tests/e2e/regression.py
 RAMANI_EXTRA_PDF=/path/to/plan.pdf python tests/e2e/regression.py
 ```
 
-### Checks and the last result (1 December 2026, commit `92dd6eb`): 25 of 26 pass
+### Checks and the last result (1 December 2026, commit `31a61e6`): 32 of 33 pass
 
 | # | Check | Result |
 |---|---|---|
-| 1 | Demo: build screen ≥ 20 s, then the 3D view | PASS (22.6 s) |
+| 1 | Demo: build screen ≥ 20 s, then the 3D view | PASS (22.8 s) |
 | 2 | Demo: walls, openings, rooms read | PASS (14 · 19 · 6) |
 | 3 | 3D model has meshes | PASS |
 | 4 | Walk mode on and back to orbit | PASS |
 | 5 | Collision solids exist | PASS |
 | 6 | Roof styles switch with no errors | PASS |
-| 7 | Snapshot is a valid PNG | PASS |
-| 8 | GLB export: zip holds a valid `glTF` binary | PASS |
-| 9 | Save: project JSON (`app`, `v: 2`, walls) | PASS |
-| 10 | Scale: measuring 700 px as 14 m gives 0.02 m/px | PASS |
-| 11 | Walls: draw → undo → redo | PASS |
-| 12 | Walls: trace adds a wall from the drawing | PASS |
-| 13 | Openings: add a door and a window | PASS |
-| 14 | Rooms: the name tool adds a label | PASS |
-| 15 | Entrance: candidates offered | PASS |
-| 16 | Demo journey: no page errors | PASS |
-| 17 | Restore: the saved JSON reopens with the same walls | PASS |
-| 18 | Autosave: edits survive a reload via "Continue your last plan" | PASS |
-| 19–20 | Upload PDF: content plus no errors | PASS |
-| 21–22 | Upload PNG: content plus no errors | PASS |
-| 23 | Upload scan-like JPG: content | **FAIL (known):** 64 walls and 0 labels; stray strokes read as walls (see F3 and F4 in the inventory) |
-| 24 | Upload scan-like JPG: no errors | PASS |
-| 25 | Phone: no sideways scrolling | PASS |
-| 26 | Status page resolves | PASS |
+| 7 | 3D survives a lost graphics context (told, restored, model redrawn) | PASS |
+| 8 | Snapshot is a valid PNG | PASS |
+| 9 | GLB export: zip holds a valid `glTF` binary | PASS |
+| 10 | Save: project JSON (`app`, `v: 3`, `levels[0].walls`) | PASS |
+| 11 | Scale: measuring the 14 m line as 7 m halves the plan (metres model) | PASS |
+| 12 | Scale: undo restores it | PASS |
+| 13 | Walls: draw → undo → redo | PASS |
+| 14 | Walls: trace adds a wall from the drawing | PASS |
+| 15 | Openings: add a door and a window | PASS |
+| 16 | Rooms: the name tool adds a label | PASS |
+| 17 | Entrance: candidates offered | PASS |
+| 18 | Demo journey: no page errors | PASS |
+| 19 | Restore: the saved JSON reopens with the same walls | PASS |
+| 20 | Restore: an old **v2** project file opens, converted to metres | PASS (14 walls · 6 rooms · 128 m²) |
+| 21 | Autosave: edits survive a reload via "Continue your last plan" | PASS |
+| 22 | Autosave: kept in IndexedDB; the old localStorage copy is removed | PASS |
+| 23 | Autosave: an 8 MB drawing saves and resumes | PASS |
+| 24 | Autosave: an old v2 localStorage autosave resumes, converted | PASS |
+| 25 | Autosave refused (IndexedDB unavailable): a notice stays on screen and "Save a copy" downloads a v3 file | PASS |
+| 26–27 | Upload PDF: content plus no errors | PASS |
+| 28–29 | Upload PNG: content plus no errors | PASS |
+| 30 | Upload scan-like JPG: content | **FAIL (known):** 64 walls and 0 labels; stray strokes read as walls (see F3 and F4 in the inventory, and `OUTSTANDING_ISSUES.md`) |
+| 31 | Upload scan-like JPG: no errors | PASS |
+| 32 | Phone: no sideways scrolling | PASS |
+| 33 | Status page resolves | PASS |
 
 **Manual reference run, same day:** the A-101 ground-floor CAD PDF (client drawing, not in the repo) gave 19 walls, 10 doors, 14 windows and 13 of 13 room names, with the scale read from the 14.00 m dimension. That's within 0.1% of the true scale.
 
@@ -63,33 +70,37 @@ Run these before a release, or when touching the related code:
 - **Dark and light themes.**
 - **Production after deploy:** `/status` is green; `/ocr/worker.js` is served.
 
-## 3. Unit tests: none yet (Phase 0 adds them)
+## 3. Unit tests (Vitest): 42, all passing
 
-Planned first (Vitest):
+`npm run check` runs them with the type check and lint. Files in `src/__tests__/`:
 
-- Geometry helpers: projection, pieces around openings, joins.
-- `findRooms`: areas on known plans, open-plan naming.
-- `labels.interpret` / `scaleFromText`: English and Swahili names, mm dimensions, room sizes.
-- `match.scoreCandidate` on synthetic masks.
-- Serialisation: v2 round trip; **v2 → v3 migration** on saved v2 fixtures.
-- Undo/redo commands (Phase 0.3).
+| File | Covers |
+|---|---|
+| `labels.test.ts` | English and Swahili names → room types; mm dimension and room-size scale |
+| `rooms.test.ts` | Rooms, areas and open-plan naming on the demo house, in pixels and in metres (same result) |
+| `model.test.ts` | v2 → v3 conversion; `toPx`/`fromPx` round trip; `rescale`; file round trip; bad files rejected |
+| `history.test.ts` | Diff/apply round trips (add, delete, move, nested openings); drawing never copied; store undo/redo labels |
+| `storage.test.ts` | Autosave save/resume; 8 MB drawing; legacy v2 localStorage migration; refused storage gives a readable reason; clear |
+| `geometry.test.ts` | Length/direction, projection, pieces around (overlapping) openings, wall bounds, room under a point |
+
+Still to add: `match.scoreCandidate` on synthetic masks; a performance budget test.
 
 ## 4. Mapping to the brief's acceptance criteria
 
 | Criterion | Covered by |
 |---|---|
-| A. Upload and analysis | checks 1–2, 19–24 |
-| B. 2D editing | 10–15 |
-| C. 3D generation | 3, 6 |
+| A. Upload and analysis | checks 1–2, 26–31 |
+| B. 2D editing | 11–17 |
+| C. 3D generation | 3, 6, 7 |
 | D. Select and manipulate 3D objects | *Phase 1: to add* |
 | E. Wall properties with accurate dimensions | *Phase 1: to add* (exact-length field exists in 2D, manual) |
 | F. 2D ↔ 3D sync | *Phase 1: to add* |
-| G. Undo / redo | 11 |
-| H. Save / restore without loss | 9, 17, 18 |
+| G. Undo / redo | 12, 13; unit: history |
+| H. Save / restore without loss | 10, 19–25; unit: model, storage |
 | I. Furniture place / reposition | *Phase 1: to add* |
 | J. Materials | *Phase 4: to add* |
 | K. Orbit and walk | 4, 5 |
-| L. GLB valid | 8 |
+| L. GLB valid | 9 |
 | M. Build plus regression | the whole run |
 | N. Performance | measured: 3D rebuild 6–24 ms (software GL), 13 geometries, 50–85 draw calls; *a budget test to add* |
 | O. Privacy | runs under the production CSP (`connect-src 'self'`); no third-party requests |

@@ -1,6 +1,6 @@
 # Ramani 3D — Implementation Roadmap
 
-**Proposed on 1 December 2026, after the audit.** Nothing here has started. **Phase 0 and Phase 1 need your approval, including the stack decision in section 2.**
+**Proposed on 1 December 2026, after the audit. Approved the same day: option B (React shell, keep the viewer), Phase 0 then Phase 1.** Phase 0 is done; see the status at the end of section 3.
 
 ## 1. Principles
 
@@ -9,7 +9,7 @@
 - Each phase ships in small commits, each one type-checked, linted, unit-tested, regression-tested, built and tried in a browser.
 - No fake buttons: a control appears only when it works.
 
-## 2. Stack decision (needs your call)
+## 2. Stack decision (decided: B)
 
 The brief prefers React + React Three Fiber + Zustand "where compatible". It also says not to migrate React or the 3D framework without written justification. Today there's **no UI framework at all**. The 3D view is imperative three.js; that same library is what React Three Fiber renders with.
 
@@ -53,6 +53,21 @@ Goal: the foundations the 3D editor needs, with **no visible behaviour change**.
 - v2 files open unchanged.
 - There are unit tests for the model, migration and commands.
 - There's no visible change for users.
+
+### Phase 0 status (1 December 2026)
+
+| Step | Status | Notes |
+|---|---|---|
+| 1. Tests and lint | ✅ P0.1 | Vitest (42 tests) and ESLint. The e2e run stays in Python: it already runs under the production CSP and needs no CI browser install. |
+| 2. Model v3 in metres | ✅ P0.2 | `levels[]`, `objects[]` (empty until Phase 1), stored roof style, underlay. **Deferred:** stored rooms (named rooms have stable ids; unnamed rooms are still derived) and a `materials` field, which come with Phase 1 and Phase 4 when something writes them. |
+| 3. Store and commands | ✅ P0.3 | Zustand store; labelled diff history instead of hand-written `do`/`undo` per command, so no edit can forget its undo. Same shortcuts. |
+| 4. Split `main.ts` | ↪ moved to Phase 1 step 1 | The React shell replaces the panels and flow wholesale; splitting the DOM code first would be rewritten straight after. The project already goes only through the store. |
+| 5. Persistence | ✅ P0.4 | IndexedDB on every commit; lasting notice plus "Save a copy" when refused; localStorage only read for migration, then cleared. |
+| 6. Robustness | ✅ P0.4 | Context loss handled, with a restart fallback. The viewer start-up failure notice was already there. |
+| 7. Shared geometry | ✅ P0.4 | `geometry.ts`. Wall rasterisers stay separate by design (see the audit follow-up). |
+| 8. Docs | ✅ P0.5 | Five documents updated; `CHANGELOG.md` and `OUTSTANDING_ISSUES.md` added. |
+
+Done-when check: regression 32 of 33 (the scan-like JPG is the known failure, listed in `OUTSTANDING_ISSUES.md`); v2 files and v2 autosaves open; model, migration, history and storage have unit tests; no visible change apart from the clearer undo messages and the autosave notice.
 
 ## 4. Phase 1: Professional 3D editor (the brief's first priority)
 

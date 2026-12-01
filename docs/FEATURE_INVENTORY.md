@@ -1,6 +1,6 @@
 # Ramani 3D — Feature Inventory
 
-**As of commit `92dd6eb` (1 December 2026).**
+**As of commit `31a61e6` (end of Phase 0, 1 December 2026).** Entries changed in Phase 0 say "since P0.x".
 
 **Status key:**
 - ✅ **verified:** passed the automated regression run on the production build (`tests/e2e/regression.py`).
@@ -90,9 +90,9 @@
 
 ### F8. Scale calibration (measure tool)
 - **Files:** `editor.ts` (scale tool), `main.ts` (dialog).
-- **Status:** ✅ verified.
-- **Limits:** changing the scale rescales the whole model, because the model is pixel-based.
-- **Risk:** **H.** The metre migration changes what "set scale" means. It must re-map the plan image instead of the geometry.
+- **Status:** ✅ verified (14 m line measured as 7 m halves the plan; undo restores it).
+- **Behaviour (since P0.2):** the model is in metres. Setting the scale changes the drawing's metres-per-pixel and scales plan lengths with it, so walls stay on the drawing. Heights don't change. Undoable ("Set scale").
+- **Risk:** L.
 
 ### F9. Walls
 - **Tools:**
@@ -138,10 +138,10 @@
 - **Risk:** M.
 
 ### F13. Undo / redo
-- **Implementation:** whole-model JSON snapshots, 100 deep.
-- **Files:** `main.ts`.
-- **Status:** ✅ verified.
-- **Risk:** **H.** To be replaced by commands; the behaviour must stay the same.
+- **Implementation (since P0.3):** a Zustand store records each commit as a labelled diff (only what changed, never the drawing), 200 deep. Undo and redo say what they did ("Undone: draw wall").
+- **Files:** `store.ts`, `history.ts`, `main.ts`.
+- **Status:** ✅ verified (e2e draw/undo/redo, scale undo; 10 unit tests).
+- **Risk:** L.
 
 ### F14. Pan, zoom, pinch, fit
 - **Files:** `editor.ts`.
@@ -175,6 +175,7 @@
 - **Files:** `viewer.ts`.
 - **Status:** ✅ verified.
 - **Limits:** a full rebuild per change, measured at 6–24 ms.
+- **Context loss (since P0.4):** a lost GPU context is reported, then recovered (environment rebuilt, model redrawn), with "Restart 3D view" if it doesn't come back in 4 s. ✅ verified.
 - **Risk:** **H.** Phase 1 moves editing into 3D.
 
 ### F17. Orbit, turntable, walk-through with collision, touch pad
@@ -217,15 +218,15 @@
 - **Limits:** a zip rather than a bare .glb.
 - **Risk:** M.
 
-### F23. Project save / open (`*.ramani.json`, v2)
-- **Status:** ✅ verified (reopens with the same walls).
-- **Risk:** **H.** v3 needs a migration, and v2 files must keep opening.
+### F23. Project save / open (`*.ramani.json`, v3)
+- **Status:** ✅ verified (v3 reopens with the same walls; a v2 file opens and is converted to metres).
+- **Risk:** L. Covered by e2e and unit tests on a v2 fixture.
 
 ### F24. Autosave and "Continue your last plan"
-- **Implementation:** localStorage.
-- **Status:** ✅ verified.
-- **Limits:** silently skipped above about 4.5 MB; one slot; nothing for the demo.
-- **Risk:** M.
+- **Implementation (since P0.4):** IndexedDB, written on every commit. Old localStorage autosaves (v3 and v2) are moved across once.
+- **Status:** ✅ verified (resume; 8 MB drawing; v2 migration; refused save shows a lasting notice with "Save a copy").
+- **Limits:** one slot; nothing for the demo.
+- **Risk:** L.
 
 ## Platform
 

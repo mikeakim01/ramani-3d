@@ -111,3 +111,23 @@ Stabilise first (Phase 0), then build the 3D editor (Phase 1). Phase 0 covers:
 - Unit tests and lint.
 
 The 3D editor needs all of that underneath it, and doing it later means rewriting the editor twice. See `IMPLEMENTATION_ROADMAP.md`. The stack decision in section 2 of that file needs your call before coding starts.
+
+---
+
+## 7. Follow-up after Phase 0 (1 December 2026, commit `31a61e6`)
+
+The findings above are kept as audited. Where the section 5 debts stand now:
+
+| # | Debt | Now |
+|---|---|---|
+| 1 | `main.ts` orchestrator | **Open.** The project moved into a store, but the file grew to about 1,000 lines of UI. The React shell (Phase 1) replaces it. |
+| 2 | Pixel-based model | **Closed (P0.2).** Model v3 in metres with the drawing as an underlay; v2 files and autosaves convert on open. |
+| 3 | Unstable room identity | **Partly closed.** Named rooms keep the id `room-<labelId>` across edits; unnamed rooms are still positional. |
+| 4 | Snapshot undo | **Closed (P0.3).** Labelled diffs in a Zustand store, 200 deep, never copying the drawing. |
+| 5 | localStorage size cliff | **Closed (P0.4).** IndexedDB autosave on every commit; a refused save shows a lasting notice with "Save a copy". |
+| 6 | WebGL context loss | **Closed (P0.4).** Reported, recovered, with a restart action as a fallback. |
+| 7 | Duplicated logic | **Partly closed (P0.4).** Point-in-room and wall bounds now live once in `geometry.ts`. The three wall rasterisers stay separate because they serve different jobs (canvas mask for scoring, flood grid for rooms, 10 cm footprint for roofs). The duplicated Claude prompts remain while Claude is off. |
+| 8 | Dormant Claude code | Unchanged (off). |
+| 9–10 | Label limits; messy scans | Unchanged. Tracked in `OUTSTANDING_ISSUES.md`. |
+
+Tests now: 42 unit tests, lint clean, e2e 32 of 33 with the scan-like JPG as the known failure.
