@@ -45,8 +45,8 @@ export class Editor {
   private pinch: { d: number; z: number; cx: number; cy: number } | null = null
   /** keep the drawing fitted to the pane until the user pans or zooms */
   private autoFit = true
-  /** called with 'live' while dragging and 'commit' when an edit is done */
-  onChange: (kind: 'live' | 'commit') => void = () => {}
+  /** called with 'live' while dragging and 'commit' (with a label for undo) when an edit is done */
+  onChange: (kind: 'live' | 'commit', label?: string) => void = () => {}
   onSelect: (s: Sel) => void = () => {}
   onScalePicked: (px: number) => void = () => {}
   onPickEntrance: (wallId: string, openingId: string) => void = () => {}
@@ -306,7 +306,7 @@ export class Editor {
           const w = this.traceAt(q)
           if (!w) { this.onHint('No wall line found there. Click on the dark wall line itself.'); return }
           this.lv.walls.push(w)
-          this.onChange('commit')
+          this.onChange('commit', 'Trace wall')
           this.select({ kind: 'wall', id: w.id })
           return
         }
@@ -318,7 +318,7 @@ export class Editor {
             ? { id: uid('o'), kind: 'door', at: pl.at, w: pl.w, style: this.opts.doorStyle, hinge: 'a', side: 1 }
             : { id: uid('o'), kind: 'window', at: pl.at, w: pl.w, style: this.opts.windowStyle, sill: this.opts.sill, head: this.opts.head }
           pl.wall.openings.push(o)
-          this.onChange('commit')
+          this.onChange('commit', this.tool === 'door' ? 'Add door' : 'Add window')
           this.select({ kind: 'opening', wallId: pl.wall.id, id: o.id })
           return
         }
@@ -348,7 +348,7 @@ export class Editor {
         case 'label': {
           const l = { id: uid('l'), p: q, name: 'Room', type: 'other' as const }
           this.lv.labels.push(l)
-          this.onChange('commit')
+          this.onChange('commit', 'Name a space')
           this.select({ kind: 'label', id: l.id })
           return
         }
@@ -463,11 +463,11 @@ export class Editor {
         this.addRoom(d.a, b)
       } else if (d.type === 'move') {
         this.draft.innerHTML = ''
-        if (d.moved) this.onChange('commit')
+        if (d.moved) this.onChange('commit', 'Move wall')
       } else if (d.type === 'resize') {
         this.draft.innerHTML = ''
-        this.onChange('commit')
-      } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') this.onChange('commit')
+        this.onChange('commit', 'Resize opening')
+      } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') this.onChange('commit', d.type === 'end' ? 'Move wall end' : d.type === 'opening' ? 'Move opening' : 'Move name')
     }
     el.addEventListener('pointerleave', () => { if (!this.drag && !this.chainLast && !this.scaleA) this.draft.innerHTML = '' })
     el.addEventListener('pointerup', up)
@@ -564,7 +564,7 @@ export class Editor {
   private addWall(a: Pt, b: Pt) {
     const w: Wall = { id: uid('w'), a: { ...a }, b: { ...b }, t: this.defaultT(), openings: [] }
     this.lv.walls.push(w)
-    this.onChange('commit')
+    this.onChange('commit', 'Draw wall')
     return w
   }
 
@@ -593,7 +593,7 @@ export class Editor {
     }
     const l = { id: uid('l'), p: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, name: 'Room', type: 'other' as const }
     this.lv.labels.push(l)
-    this.onChange('commit')
+    this.onChange('commit', 'Draw room')
     this.select({ kind: 'label', id: l.id })
     return added
   }
@@ -718,7 +718,7 @@ export class Editor {
     w.openings = w.openings.filter((o) => o.at < s)
     w.b = { ...mid }
     this.lv.walls.push(w2)
-    this.onChange('commit')
+    this.onChange('commit', 'Split wall')
     this.select({ kind: 'wall', id: w2.id })
     this.onHint('Wall split in two. Drag either part, or delete one.')
   }
@@ -730,7 +730,7 @@ export class Editor {
     if (!o || o.kind !== 'door') return false
     if (which === 'side') o.side = (o.side ?? 1) === 1 ? -1 : 1
     else o.hinge = o.hinge === 'b' ? 'a' : 'b'
-    this.onChange('commit')
+    this.onChange('commit', which === 'side' ? 'Flip door swing' : 'Flip door hinge')
     return true
   }
 
