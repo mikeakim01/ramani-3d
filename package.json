@@ -4,15 +4,18 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "npm run ocr && vite",
     "typecheck": "tsc --noEmit && tsc --noEmit -p api",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && npm run ocr && vite build",
     "build:single": "tsc --noEmit && vite build --mode single",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ocr": "node scripts/copy-ocr.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "fflate": "^0.8.2",
     "pdfjs-dist": "^4.10.38",
+    "tesseract.js": "^6.0.1",
     "three": "^0.170.0"
   },
   "devDependencies": {

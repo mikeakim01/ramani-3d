@@ -1,4 +1,4 @@
-import type { Project, Pt, Room } from './types'
+import type { RoomType, Project, Pt, Room } from './types'
 import { pointAt, dirOf } from './types'
 
 /**
@@ -59,6 +59,8 @@ const cellAt = (g: Grid, x: number, y: number) => {
   return gy * g.GW + gx
 }
 
+const TYPE_RANK: RoomType[] = ['living', 'kitchen', 'dining', 'bedroom', 'office', 'bath', 'garage', 'store', 'corridor', 'other']
+
 export function findRooms(p: Project): Room[] {
   if (!p.walls.length) return []
   const g = buildGrid(p)
@@ -117,9 +119,19 @@ export function findRooms(p: Project): Room[] {
       bbox: { x0: toPx(bx0), y0: toPx(by0), x1: toPx(bx1 + 1), y1: toPx(by1 + 1) },
       centroid: { x: toPx(sx / cells.length + 0.5), y: toPx(sy / cells.length + 0.5) },
     }
-    for (const l of p.labels) {
+    // an open-plan space can hold several names: lead with the main room, keep one companion
+    const inside = p.labels.filter((l) => {
       const c = cellAt(g, l.p.x, l.p.y)
-      if (c >= 0 && comp[c] === id) { room.name = l.name; room.type = l.type; room.labelId = l.id; break }
+      return c >= 0 && comp[c] === id
+    })
+    if (inside.length) {
+      const rank = (t: RoomType) => TYPE_RANK.indexOf(t)
+      const sorted = [...inside].sort((a, b) => rank(a.type) - rank(b.type))
+      const lead = sorted[0]
+      const second = sorted.find((l) => l !== lead && l.type !== 'corridor' && l.type !== 'other')
+      room.name = second ? `${lead.name} + ${second.name}` : lead.name
+      room.type = lead.type
+      room.labelId = lead.id
     }
     rooms.push(room)
   }

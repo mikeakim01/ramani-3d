@@ -1,4 +1,5 @@
 import './style.css'
+import { CLAUDE_ENABLED } from './config'
 
 /** Live status page: server checks through /api, browser checks done here. */
 
@@ -51,13 +52,15 @@ async function serverChecks(): Promise<{ checks: Check[]; health: Health | null 
 
   // 1. app server + deep Anthropic check
   try {
-    const { v: r, ms } = await timed(() => fetch('/api/health?deep=1', { cache: 'no-store' }))
+    const { v: r, ms } = await timed(() => fetch(CLAUDE_ENABLED ? '/api/health?deep=1' : '/api/health', { cache: 'no-store' }))
     if (!r.ok) throw new Error(String(r.status))
     health = (await r.json()) as Health
     checks.push({ name: 'App server', state: 'ok', detail: `Responding${health.region ? ` from ${health.region}` : ''}`, ms })
   } catch (e) {
     checks.push({ name: 'App server', state: 'fail', detail: `Not responding (${(e as Error).message || 'network error'})` })
   }
+
+  if (!CLAUDE_ENABLED) return { checks, health }
 
   // 2. Claude key + model
   const a = health?.anthropic
@@ -137,7 +140,7 @@ async function run() {
   $('banner').dataset.state = 'run'
   $('bannerTitle').textContent = 'Checking…'
   $('bannerText').textContent = 'Running the checks below.'
-  $('server').replaceChildren(...['App server', 'Claude plan reading', 'Plan reading endpoint'].map((n) => row({ name: n, state: 'run', detail: 'Checking…' })))
+  $('server').replaceChildren(...(CLAUDE_ENABLED ? ['App server', 'Claude plan reading', 'Plan reading endpoint'] : ['App server']).map((n) => row({ name: n, state: 'run', detail: 'Checking…' })))
   $('browser').replaceChildren(...browserChecks().map(row))
 
   const { checks, health } = await serverChecks()
@@ -145,7 +148,7 @@ async function run() {
   const browser = browserChecks()
   $('browser').replaceChildren(...browser.map(row))
 
-  const server = (n: string) => checks.find((c) => c.name === n)!.state
+  const server = (n: string) => checks.find((c) => c.name === n)?.state ?? 'ok'
   let state: State, title: string, text: string
   if (server('App server') === 'fail' || server('Plan reading endpoint') === 'fail') {
     state = 'fail'; title = 'Service problem'; text = 'Part of the service isn’t working. Uploads may fail until it’s fixed.'
@@ -154,7 +157,8 @@ async function run() {
   } else if (server('Claude plan reading') === 'warn') {
     state = 'warn'; title = 'Running without Claude'; text = 'Everything works. Plans are read in the browser only, without Claude’s checks.'
   } else {
-    state = 'ok'; title = 'All systems operational'; text = 'Upload, Claude reading with up to 3 checks, and the 3D model are all working.'
+    state = 'ok'; title = 'All systems operational'
+    text = CLAUDE_ENABLED ? 'Upload, Claude reading with up to 3 checks, and the 3D model are all working.' : 'Upload, in-browser plan reading and the 3D model are all working.'
   }
   if (state !== 'fail' && browser.some((c) => c.state === 'fail')) {
     state = 'warn'; title = `${title} · this browser is limited`; text += ' Some features won’t work in this browser; see below.'
@@ -176,7 +180,7 @@ async function run() {
     add('Environment', health.env)
     add('Commit', health.commit ? `${health.commit}${health.commitMessage ? ` · ${health.commitMessage}` : ''}` : 'unknown')
     add('Region', health.region ?? 'unknown')
-    add('Model', health.anthropic?.model ?? '–')
+    if (CLAUDE_ENABLED) add('Model', health.anthropic?.model ?? '–')
   }
   add('Checked', new Date().toLocaleString())
   again.disabled = false

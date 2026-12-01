@@ -7,3 +7,4 @@ dist-single/
 !.env.example
 *.log
 .DS_Store
+public/ocr/

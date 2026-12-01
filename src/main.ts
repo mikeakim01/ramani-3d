@@ -7,6 +7,8 @@ import { drawSamplePlan } from './sample'
 import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
 import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
 import { runPipeline } from './pipeline'
+import { ROOF_STYLES, type RoofStyle } from './roof'
+import type { TextBox } from './ocr'
 import { Loader } from './loader'
 import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, type Room, type RoomType } from './types'
 
@@ -33,7 +35,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   let analysing = false
   let aiReady = false
   let sens = 1
-  const opts = { furniture: true, roof: false, underlay: false, labels: true }
+  const opts: { furniture: boolean; roof: RoofStyle; underlay: boolean; labels: boolean } = { furniture: true, roof: 'none', underlay: false, labels: true }
   type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
   let stages: Stage[] = []
   let lastMatch: { score: number; best: string; tries: number } | null = null
@@ -309,7 +311,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       const pl = await loadPlanFile(file)
       project = { ...project, name: pl.name, image: pl.dataUrl, imgW: pl.w, imgH: pl.h }
       const img = await loadImage(pl.dataUrl)
-      await autoBuild(img, pl.pages)
+      await autoBuild(img, pl.pages, pl.texts)
     } catch (e) {
       goStep(1)
       alertBox(`That file couldn’t be opened. ${(e as Error)?.message ?? ''}`)
@@ -321,7 +323,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
    * Read the plan, check the reading against the drawing up to 3 times with Claude,
    * keep the best, and reveal the finished 3D model behind a build screen of at least 20 s.
    */
-  async function autoBuild(src: HTMLCanvasElement | HTMLImageElement, pages?: number) {
+  async function autoBuild(src: HTMLCanvasElement | HTMLImageElement, pages?: number, texts?: TextBox[]) {
     analysing = true
     reached = 2
     project.walls = []
@@ -339,7 +341,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         loader.stage('Claude is reading room names and dimensions')
         await claudeRead(false).catch(() => null)
       }
-      const res = await runPipeline(src, project, { ai: wantAi && mode === 'server', demo: isDemo }, {
+      const res = await runPipeline(src, project, { ai: wantAi && mode === 'server', demo: isDemo, texts }, {
         stage: (t) => loader.stage(t),
         attempts: (l) => loader.attempts(l),
         candidate: (p, sc) => loader.candidate(p, sc),
@@ -354,7 +356,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
           state: a.state === 'done' ? 'done' : 'skip',
           detail: [a.score != null ? `${Math.round(a.score * 100)}% match` : '', a.note ?? ''].filter(Boolean).join(' · '),
         })),
-        { id: 'scale', label: 'Scale', state: 'done', detail: `1 m = ${fmt(1 / project.scale, 1)} px · ${res.scaleFrom === 'drawing' ? 'from the drawing' : res.scaleFrom === 'claude' ? 'from a dimension Claude read' : 'estimated, please check'}` },
+        { id: 'scale', label: 'Scale', state: 'done', detail: `1 m = ${fmt(1 / project.scale, 1)} px · ${res.scaleFrom === 'drawing' ? 'from the drawing' : res.scaleFrom === 'claude' ? 'from a dimension Claude read' : res.scaleFrom === 'text' ? res.scaleNote.replace(/^Read /, '').replace(/ — check it$/, '') : 'estimated from wall thickness, please check'}` },
       ]
       if (res.notes) stages.push({ id: 'notes', label: 'Claude’s note', state: 'done', detail: res.notes })
     } catch (e) {
@@ -757,9 +759,16 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       b.addEventListener('pointerdown', on)
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off)
     }
-    const toggles: [string, 'furniture' | 'labels' | 'underlay' | 'roof'][] = [['tFurn', 'furniture'], ['tLabels', 'labels'], ['tUnder', 'underlay'], ['tRoof', 'roof']]
+    const toggles: [string, 'furniture' | 'labels' | 'underlay'][] = [['tFurn', 'furniture'], ['tLabels', 'labels'], ['tUnder', 'underlay']]
     for (const [id, key] of toggles) $(id).onchange = (e) => { opts[key] = (e.target as HTMLInputElement).checked; buildModel(false) }
     $('tTurn').onchange = (e) => { v.turntable = (e.target as HTMLInputElement).checked }
+    const roofSel = $('roof') as HTMLSelectElement
+    roofSel.replaceChildren(...ROOF_STYLES.map((r) => new Option(r.label, r.id, false, r.id === opts.roof)))
+    roofSel.onchange = () => {
+      opts.roof = roofSel.value as RoofStyle
+      buildModel(false)
+      if (opts.roof !== 'none' && v.mode === 'orbit') status('Roof on. Choose “No roof” to look inside again.')
+    }
     ;($('height') as HTMLSelectElement).value = String(project.wallHeight)
     $('height').onchange = (e) => { project.wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit() }
     $('editPlan').onclick = () => goStep(7)
@@ -820,8 +829,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         try {
           const r = await fetch('/api/health', { cache: 'no-store' })
           const j = r.ok ? await r.json() : null
-          if (j?.ok && j.ai) { state = 'ok'; text = 'All systems operational' }
-          else if (j?.ok) { state = 'warn'; text = 'Running without Claude reading' }
+          if (j?.ok) { state = 'ok'; text = 'All systems operational' }
         } catch { /* offline or down */ }
         dot.dataset.state = state
         link.title = text

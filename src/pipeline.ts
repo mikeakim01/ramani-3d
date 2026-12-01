@@ -1,6 +1,8 @@
 import { serverReadPlan, serverRefinePlan, aiErrorText, type PlanSpec } from './ai'
 import { dataUrlToBlob } from './io'
 import { learnPlan } from './learn'
+import { readText, type TextBox } from './ocr'
+import { interpret, scaleFromText } from './labels'
 import { buildMatchRef, overlayImage, scoreCandidate, type MatchRef, type MatchScore } from './match'
 import { exteriorDoors, findRooms } from './rooms'
 import { DEFAULTS, len, uid, type Project, type Wall } from './types'
@@ -16,7 +18,7 @@ import { DEFAULTS, len, uid, type Project, type Wall } from './types'
  */
 
 export interface Attempt {
-  key: 'pixel' | 'read' | 'check2' | 'check3'
+  key: 'pixel' | 'labels' | 'check' | 'read' | 'check2' | 'check3'
   label: string
   state: 'wait' | 'run' | 'done' | 'skip' | 'fail'
   score?: number
@@ -35,7 +37,8 @@ export interface PipelineResult {
   attempts: Attempt[]
   best: Attempt
   match: MatchScore
-  scaleFrom: 'drawing' | 'claude' | 'estimate'
+  scaleFrom: 'drawing' | 'claude' | 'text' | 'estimate'
+  scaleNote: string
   notes: string
 }
 
@@ -46,15 +49,21 @@ interface Cand { key: Attempt['key']; project: Project; spec: PlanSpec | null; m
 export async function runPipeline(
   src: HTMLCanvasElement | HTMLImageElement,
   base: Project,
-  opt: { ai: boolean; demo: boolean },
+  opt: { ai: boolean; demo: boolean; texts?: TextBox[] },
   hooks: PipelineHooks,
   signal: AbortSignal,
 ): Promise<PipelineResult> {
   const attempts: Attempt[] = [
-    { key: 'pixel', label: 'Pixel reading', state: 'wait' },
-    { key: 'read', label: 'Claude reads the plan', state: opt.ai ? 'wait' : 'skip', note: opt.ai ? undefined : opt.demo ? 'Not needed for the demo' : 'Claude reading is off' },
-    { key: 'check2', label: 'Check 2 · compare and correct', state: opt.ai ? 'wait' : 'skip' },
-    { key: 'check3', label: 'Check 3 · compare and correct', state: opt.ai ? 'wait' : 'skip' },
+    { key: 'pixel', label: 'Reading the walls', state: 'wait' },
+    { key: 'labels', label: 'Reading the labels', state: 'wait' },
+    { key: 'check', label: 'Checking the model against the labels', state: 'wait' },
+    ...(opt.ai
+      ? ([
+          { key: 'read', label: 'Claude reads the plan', state: 'wait' },
+          { key: 'check2', label: 'Check 2 · compare and correct', state: 'wait' },
+          { key: 'check3', label: 'Check 3 · compare and correct', state: 'wait' },
+        ] as Attempt[])
+      : []),
   ]
   const emit = () => hooks.attempts(attempts.map((a) => ({ ...a })))
   const at = (k: Attempt['key']) => attempts.find((a) => a.key === k)!
@@ -78,6 +87,72 @@ export async function runPipeline(
   cands.push(pixel)
   finish(at('pixel'), pixel, `${learned.walls.length} walls`)
   hooks.candidate(project, pixel.match.score)
+  emit()
+
+  // ---- 1. labels: PDF text layer, else on-device OCR
+  const lab = at('labels')
+  if (opt.demo) {
+    lab.state = 'skip'
+    lab.note = 'The demo is already labelled'
+  } else {
+    hooks.stage('Reading room names and dimensions')
+    lab.state = 'run'
+    emit()
+    try {
+      let texts = opt.texts ?? []
+      let source = 'the PDF text'
+      if (texts.filter((t) => /[a-z]{3}/i.test(t.text)).length < 3) {
+        texts = await readText(src, (pr) => { lab.note = `Reading text… ${Math.round(pr * 100)}%`; emit() })
+        source = 'text recognition'
+      }
+      if (signal.aborted) throw { code: 'cancelled' }
+      const read = interpret(texts)
+      if (read.labels.length) project = { ...project, labels: read.labels }
+      const sc = scaleFromText(read, project, findRooms(project), project.scale)
+      if (sc) {
+        project = { ...project, scale: sc.scale, scaleNote: `Read ${sc.note} — check it` }
+        scaleFrom = 'text'
+      }
+      lab.state = read.labels.length || sc ? 'done' : 'skip'
+      lab.note = read.labels.length || sc
+        ? `${read.labels.length} room name${read.labels.length === 1 ? '' : 's'} · ${sc ? `scale ${sc.note}` : 'scale estimated from walls'} · via ${source}`
+        : `No room names found (via ${source}) — name rooms in Edit plan`
+    } catch (e) {
+      lab.state = (e as { code?: string })?.code === 'cancelled' ? 'skip' : 'fail'
+      lab.note = lab.state === 'skip' ? 'Stopped' : 'Couldn’t read the text — name rooms in Edit plan'
+      console.error(e)
+    }
+    emit()
+  }
+
+  // ---- 2. check: re-score every wall reading now that the names are known
+  const chk = at('check')
+  hooks.stage('Checking the model against the labels')
+  chk.state = 'run'
+  emit()
+  await tick()
+  pixel.project = { ...pixel.project, labels: project.labels, scale: project.scale, scaleNote: project.scaleNote }
+  pixel.match = scoreCandidate(ref, pixel.project)
+  let bestPixel = pixel
+  for (const v of learned.variants) {
+    if (v.walls === learned.walls) continue
+    const pr: Project = { ...project, walls: v.walls }
+    const m = scoreCandidate(ref, pr)
+    if (m.score > bestPixel.match.score + 0.01) bestPixel = { key: 'pixel', project: pr, spec: null, match: m }
+  }
+  if (bestPixel !== pixel) {
+    pixel.project = bestPixel.project
+    pixel.match = bestPixel.match
+  }
+  at('pixel').score = pixel.match.score
+  at('pixel').note = `${pixel.project.walls.length} walls · ${pixel.match.rooms} rooms closed`
+  chk.state = 'done'
+  chk.score = pixel.match.score
+  const named = Math.round(pixel.match.enclosed * project.labels.length)
+  chk.note = project.labels.length
+    ? `${bestPixel !== pixel ? 'Switched to a better reading · ' : ''}${Math.round(pixel.match.enclosed * 100)}% room fit · named rooms closed: about ${named} of ${project.labels.length}`
+    : `${pixel.match.rooms} closed rooms`
+  hooks.candidate(pixel.project, pixel.match.score)
   emit()
 
   let notes = ''
@@ -168,7 +243,7 @@ export async function runPipeline(
   hooks.stage('Building the 3D model')
   hooks.candidate(out, best.match.score)
   emit()
-  return { project: out, attempts, best: at(best.key), match: best.match, scaleFrom, notes }
+  return { project: out, attempts, best: at(best.key), match: best.match, scaleFrom, scaleNote: out.scaleNote, notes }
 }
 
 // ---------------------------------------------------------------------------

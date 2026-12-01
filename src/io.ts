@@ -2,7 +2,17 @@
 
 const MAX_SIDE = 2400
 
-export interface LoadedPlan { dataUrl: string; w: number; h: number; name: string; pages?: number }
+import type { TextBox } from './ocr'
+
+export interface LoadedPlan {
+  dataUrl: string
+  w: number
+  h: number
+  name: string
+  pages?: number
+  /** text from a PDF's text layer (CAD exports usually have one), in image pixels */
+  texts?: TextBox[]
+}
 
 export const MAX_UPLOAD_MB = 40
 
@@ -56,9 +66,22 @@ async function renderPdf(file: File, page: number) {
   g.fillStyle = '#fff'
   g.fillRect(0, 0, c.width, c.height)
   await pg.render({ canvasContext: g, viewport: vp }).promise
+  // the text layer gives exact labels and dimensions when the PDF has one
+  const texts: TextBox[] = []
+  try {
+    const tc = await pg.getTextContent()
+    for (const it of tc.items) {
+      if (!('str' in it) || !it.str.trim()) continue
+      const [a, b, , , e, f] = it.transform as number[]
+      const fontH = Math.hypot(a, b) || 8
+      const [x0, y0] = vp.convertToViewportPoint(e, f)
+      const [x1, y1] = vp.convertToViewportPoint(e + (it.width || fontH * it.str.length * 0.55), f + fontH)
+      texts.push({ text: it.str.trim(), x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), conf: 100 })
+    }
+  } catch { /* no text layer */ }
   const pages = doc.numPages
   await doc.destroy()
-  return { dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height, pages }
+  return { dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height, pages, texts: mergeRuns(texts) }
 }
 
 export async function dataUrlToBlob(url: string, maxSide = 1600, type: 'image/png' | 'image/jpeg' = 'image/png'): Promise<Blob> {
@@ -103,4 +126,21 @@ export async function saveFile(filename: string, data: Blob): Promise<'saved' | 
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 5000)
   return 'saved'
+}
+
+/** PDF text often comes in fragments; join pieces on the same line that sit next to each other. */
+function mergeRuns(t: TextBox[]): TextBox[] {
+  const items = [...t].sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0)
+  const out: TextBox[] = []
+  for (const it of items) {
+    const h = it.y1 - it.y0
+    const prev = out.find((o) => Math.abs((o.y0 + o.y1) / 2 - (it.y0 + it.y1) / 2) < h * 0.4 && it.x0 - o.x1 < h * 1.2 && it.x0 >= o.x0)
+    if (prev) {
+      prev.text = `${prev.text}${it.x0 - prev.x1 > h * 0.15 ? ' ' : ''}${it.text}`
+      prev.x1 = Math.max(prev.x1, it.x1)
+      prev.y0 = Math.min(prev.y0, it.y0)
+      prev.y1 = Math.max(prev.y1, it.y1)
+    } else out.push({ ...it })
+  }
+  return out
 }

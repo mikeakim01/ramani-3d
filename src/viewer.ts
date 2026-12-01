@@ -5,10 +5,11 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import type { Project, Room, RoomType } from './types'
 import { DEFAULTS, len } from './types'
+import { buildRoof, footprint, type RoofStyle } from './roof'
 
 export interface BuildOptions {
   furniture: boolean
-  roof: boolean
+  roof: RoofStyle
   underlay: boolean
   labels: boolean
   /** main entrance, with the outward normal in plan pixels */
@@ -271,16 +272,18 @@ export class Viewer {
       this.model.add(plane)
     }
 
-    if (o.roof) {
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(sizeX + 0.5, 0.2, sizeZ + 0.5), this.mats.roof)
-      roof.position.set(0, H + 0.1, 0)
-      roof.castShadow = roof.receiveShadow = true
-      this.model.add(roof)
+    if (o.roof !== 'none') {
+      const rects = footprint(p, rooms, X, Z)
+      this.model.add(buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall }))
     }
 
-    if (o.furniture) for (const r of rooms) furnish(this.model, r, X, Z, s, this.mats)
+    if (o.furniture) {
+      const blockers = blockersOf(p, X, Z, s)
+      for (const z of furnitureZones(p, rooms)) furnish(this.model, z, X, Z, s, this.mats, blockers)
+    }
 
-    for (const r of rooms) {
+    // with a roof on, room names would float over it: keep only the entrance marker
+    for (const r of o.roof === 'none' ? rooms : []) {
       const d = document.createElement('div')
       d.className = 'v-label'
       const b = document.createElement('b')
@@ -491,12 +494,20 @@ function canvasTex(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 2
 }
 
 function makeMaterials() {
+  // corrugated iron sheet (mabati), charcoal, ridges running down the slope
+  const corrugated = canvasTex((g, n) => {
+    const grd = g.createLinearGradient(0, 0, n, 0)
+    for (let i = 0; i <= 8; i++) grd.addColorStop(i / 8, i % 2 ? '#3d434b' : '#5a626c')
+    g.fillStyle = grd
+    g.fillRect(0, 0, n, n)
+  })
   const wood = canvasTex((g, n) => {
     const cols = ['#b98a5e', '#c49668', '#ad7f55', '#bf9063', '#b58658', '#c79b6c']
     const rows = 6
     for (let r = 0; r < rows; r++) {
       const off = (r * 0.37 * n) % n
-      for (let k = -1; k < 3; k++) {
+      // planks from one width left of the row offset, so every row is fully covered
+      for (let k = -2; k < 3; k++) {
         g.fillStyle = cols[(r * 3 + k + 6) % cols.length]
         g.fillRect(off + k * n * 0.5, (r * n) / rows, n * 0.5, n / rows)
         g.fillStyle = 'rgba(60,35,15,0.35)'
@@ -540,7 +551,8 @@ function makeMaterials() {
     door: std({ color: 0x8a5a36, roughness: 0.6 }),
     glass: new THREE.MeshStandardMaterial({ color: 0xa8cde6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false }),
     slab: std({ color: 0xbfc2bd, roughness: 0.95 }),
-    roof: std({ color: 0x55595f, roughness: 0.85 }),
+    roof: std({ map: corrugated, color: 0xffffff, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }),
+    gable: std({ color: 0xf4f2ec, roughness: 0.92, side: THREE.DoubleSide }),
     floor: floorFor,
     fabric: std({ color: 0x5d6b7a, roughness: 0.95 }),
     fabricWarm: std({ color: 0xc9b79c, roughness: 0.95 }),
@@ -551,98 +563,243 @@ function makeMaterials() {
     steel: std({ color: 0xc8ccd0, roughness: 0.3, metalness: 0.6 }),
     rug: std({ color: 0xb4532a, roughness: 1 }),
     car: std({ color: 0x2f5e9e, roughness: 0.35, metalness: 0.4 }),
+    plant: std({ color: 0x3f7a45, roughness: 0.9 }),
   }
 }
 type Mats = ReturnType<typeof makeMaterials>
 
-/** Simple furniture by room type, laid out in the room's largest rectangle along its long side. */
-function furnish(group: THREE.Group, r: Room, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats) {
-  const big = r.rects.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a), r.rects[0])
-  if (!big) return
-  const W = big.w * s, D = big.h * s
-  const cx = X(big.x + big.w / 2), cz = Z(big.y + big.h / 2)
-  const alongX = W >= D
-  const LU = alongX ? W : D, LV = alongX ? D : W
-  // place a box at (u, v) in room-local coords (u along the long side, from the centre)
-  const put = (u: number, v: number, su: number, sv: number, h: number, mat: THREE.Material, y0 = 0) => {
-    const g = alongX ? box(su, h, sv, cx + u, y0 + h / 2 + 0.03, cz + v, 0) : box(sv, h, su, cx + v, y0 + h / 2 + 0.03, cz + u, 0)
-    const mesh = new THREE.Mesh(g, mat)
-    mesh.castShadow = mesh.receiveShadow = true
-    group.add(mesh)
+// ---------------------------------------------------------------------------
+// Furniture
+
+interface Zone { x: number; y: number; w: number; h: number; type: RoomType; name: string }
+interface Blocker { x: number; z: number; r: number; tallOnly: boolean }
+interface Item { u: number; v: number; su: number; sv: number; h: number; mat: keyof Mats | 'glass'; y0?: number; key?: boolean }
+
+/**
+ * Where furniture goes: each room's largest rectangle, or — in an open-plan space with several
+ * names (living + dining) — that rectangle split between the names along its long side.
+ */
+function furnitureZones(p: Project, rooms: Room[]): Zone[] {
+  const zones: Zone[] = []
+  const cell = 0.1 / p.scale
+  for (const r of rooms) {
+    const big = r.rects.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a), r.rects[0])
+    if (!big) continue
+    const inRoom = (x: number, y: number) => r.rects.some((rc) => x >= rc.x && x <= rc.x + rc.w && y >= rc.y && y <= rc.y + rc.h)
+    const inside = p.labels.filter((l) => inRoom(l.p.x, l.p.y))
+    const named = inside.filter((l) => l.type !== 'corridor' && l.type !== 'other')
+    if (named.length < 2) {
+      zones.push({ ...big, type: r.type, name: r.name })
+      continue
+    }
+    // open plan: grid over the room; each cell belongs to its nearest name (corridors count as sites
+    // so the zones stop short of them); grow the biggest rectangle around each name inside its cells
+    const { x0, y0, x1, y1 } = r.bbox
+    const W = Math.max(1, Math.ceil((x1 - x0) / cell)), H = Math.max(1, Math.ceil((y1 - y0) / cell))
+    if (W * H > 600_000) { zones.push({ ...big, type: r.type, name: r.name }); continue }
+    const own = new Int16Array(W * H).fill(-1)
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const x = x0 + (i + 0.5) * cell, y = y0 + (j + 0.5) * cell
+      if (!inRoom(x, y)) continue
+      let bi = -1, bd = Infinity
+      inside.forEach((l, k) => { const d = (l.p.x - x) ** 2 + (l.p.y - y) ** 2; if (d < bd) { bd = d; bi = k } })
+      own[j * W + i] = bi
+    }
+    for (const l of named) {
+      const k = inside.indexOf(l)
+      let i0 = Math.min(W - 1, Math.max(0, Math.floor((l.p.x - x0) / cell))), j0 = Math.min(H - 1, Math.max(0, Math.floor((l.p.y - y0) / cell)))
+      if (own[j0 * W + i0] !== k) continue
+      let i1 = i0, j1 = j0
+      const colOk = (i: number) => { for (let j = j0; j <= j1; j++) if (own[j * W + i] !== k) return false; return true }
+      const rowOk = (j: number) => { for (let i = i0; i <= i1; i++) if (own[j * W + i] !== k) return false; return true }
+      let grew = true
+      while (grew) {
+        grew = false
+        if (i0 > 0 && colOk(i0 - 1)) { i0--; grew = true }
+        if (i1 < W - 1 && colOk(i1 + 1)) { i1++; grew = true }
+        if (j0 > 0 && rowOk(j0 - 1)) { j0--; grew = true }
+        if (j1 < H - 1 && rowOk(j1 + 1)) { j1++; grew = true }
+      }
+      zones.push({ x: x0 + i0 * cell, y: y0 + j0 * cell, w: (i1 - i0 + 1) * cell, h: (j1 - j0 + 1) * cell, type: l.type, name: l.name })
+    }
   }
-  const e = 0.12 // clearance from walls
-  switch (r.type) {
+  return zones
+}
+
+/** Doors need their swing clear; windows need tall pieces kept away. */
+function blockersOf(p: Project, X: (v: number) => number, Z: (v: number) => number, s: number): Blocker[] {
+  const out: Blocker[] = []
+  for (const w of p.walls) {
+    const L = len(w)
+    if (L < 1) continue
+    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L
+    for (const o of w.openings) {
+      const px = w.a.x + ux * o.at, py = w.a.y + uy * o.at
+      out.push(o.kind === 'door'
+        ? { x: X(px), z: Z(py), r: o.w * s * 0.95 + 0.05, tallOnly: false }
+        : { x: X(px), z: Z(py), r: (o.w * s) / 2 + 0.35, tallOnly: true })
+    }
+  }
+  return out
+}
+
+/** Furniture for one zone, in zone-local units: u along the long side, v across, from the centre. */
+function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
+  const e = 0.1
+  const items: Item[] = []
+  const put = (u: number, v: number, su: number, sv: number, h: number, mat: Item['mat'], y0 = 0) => items.push({ u, v, su, sv, h, mat, y0 })
+  const area = LU * LV
+  if (/laundry|dobi|utility/i.test(name) && LU >= 1.2 && LV >= 1) {
+    const x = -LU / 2 + e + 0.32
+    put(x, -LV / 2 + e + 0.32, 0.6, 0.6, 0.85, 'white')
+    put(x + 0.66, -LV / 2 + e + 0.32, 0.6, 0.6, 0.85, 'white')
+    if (LU > 1.9) put(x + 1.3, -LV / 2 + e + 0.27, 0.55, 0.5, 0.88, 'steel')
+    return items
+  }
+  switch (type) {
     case 'bedroom': {
-      if (LU < 2.6 || LV < 2.2) return
+      if (LU < 2.2 || LV < 2) return items
+      const double = area >= 10 && LV >= 2.6
+      const bw = double ? 1.6 : 1.0
       const bu = -LU / 2 + e + 1.05
-      put(bu, 0, 2.05, 1.6, 0.32, m.timber)
-      put(bu + 0.05, 0, 1.9, 1.5, 0.18, m.linen, 0.32)
-      put(-LU / 2 + e + 0.05, 0, 0.08, 1.7, 1.0, m.timber)
-      put(bu + 0.55, 0, 0.9, 1.52, 0.06, m.fabric, 0.5)
-      for (const sv of [-1, 1]) put(-LU / 2 + e + 0.4, sv * 1.15, 0.45, 0.45, 0.5, m.timber)
-      if (LV > 2.8) put(LU / 2 - e - 1.0, LV / 2 - e - 0.3, 1.8, 0.58, 2.1, m.white)
+      put(bu, 0, 2.05, bw, 0.32, 'timber')
+      put(bu + 0.05, 0, 1.9, bw - 0.1, 0.18, 'linen', 0.32)
+      put(-LU / 2 + e + 0.05, 0, 0.08, bw + 0.1, 1.0, 'timber')
+      put(bu + 0.55, 0, 0.9, bw - 0.08, 0.06, double ? 'fabric' : 'fabricWarm', 0.5)
+      for (const sv of double ? [-1, 1] : [1]) put(-LU / 2 + e + 0.25, sv * (bw / 2 + 0.3), 0.42, 0.42, 0.5, 'timber')
+      if (LV >= 2.6 && LU >= 3) put(LU / 2 - e - 0.3, 0, 0.58, Math.min(1.8, LV - 1.2), 2.1, 'white')
+      else if (LU >= 3.2) put(LU / 2 - e - 0.25, -LV / 2 + e + 0.5, 0.45, 1.0, 0.75, 'timber')
+      if (area >= 12) put(bu + 1.6, 0, 1.6, 2.0, 0.01, 'rug')
       break
     }
     case 'living': {
-      if (LU < 3 || LV < 2.6) return
-      put(0, LV / 2 - e - 0.45, 2.3, 0.9, 0.42, m.fabric)
-      put(0, LV / 2 - e - 0.1, 2.3, 0.2, 0.82, m.fabric)
-      put(0, 0.25, 2.6, 1.8, 0.01, m.rug)
-      put(0, 0.1, 1.1, 0.6, 0.4, m.timber)
-      put(0, -LV / 2 + e + 0.22, 1.9, 0.42, 0.5, m.dark)
-      put(0, -LV / 2 + e + 0.06, 1.4, 0.06, 0.8, m.dark, 0.75)
-      if (LU > 4.2) put(LU / 2 - e - 0.45, 0.4, 0.85, 0.85, 0.42, m.fabricWarm)
+      if (LU < 2.8 || LV < 2.4) return items
+      const sw = Math.min(2.4, LU - 1.4)
+      put(0, LV / 2 - e - 0.45, sw, 0.9, 0.42, 'fabric')
+      put(0, LV / 2 - e - 0.1, sw, 0.2, 0.82, 'fabric')
+      if (LU > 4) {
+        put(-sw / 2 - 0.45, LV / 2 - e - 1.2, 0.9, 1.6, 0.42, 'fabric')
+        put(-sw / 2 - 0.8, LV / 2 - e - 1.2, 0.2, 1.6, 0.82, 'fabric')
+      }
+      put(0, 0.1, Math.min(2.8, LU - 0.8), Math.min(2, LV - 1.6), 0.01, 'rug')
+      put(0, 0.2, 1.1, 0.6, 0.4, 'timber')
+      put(0, -LV / 2 + e + 0.22, Math.min(1.9, LU - 1), 0.42, 0.5, 'dark')
+      put(0, -LV / 2 + e + 0.06, 1.3, 0.05, 0.75, 'dark', 0.75)
+      if (LU > 4.2) put(LU / 2 - e - 0.5, 0.2, 0.85, 0.85, 0.42, 'fabricWarm')
+      if (LU > 3.5) put(LU / 2 - e - 0.25, LV / 2 - e - 0.25, 0.35, 0.35, 1.1, 'plant')
       break
     }
     case 'dining': {
-      if (LU < 2.4 || LV < 2.2) return
-      put(0, 0, 1.8, 0.95, 0.06, m.timber, 0.7)
-      for (const su of [-0.8, 0.8]) for (const sv of [-0.38, 0.38]) put(su, sv, 0.06, 0.06, 0.7, m.dark)
-      for (const su of [-0.55, 0, 0.55]) for (const sv of [-1, 1]) {
-        put(su, sv * 0.72, 0.44, 0.42, 0.45, m.fabricWarm)
-        put(su, sv * 0.93, 0.44, 0.05, 0.9, m.fabricWarm)
+      if (LU < 2.2 || LV < 2) return items
+      const seats = LU >= 3 ? 3 : 2
+      const tl = seats === 3 ? 1.8 : 1.2
+      put(0, 0, tl, 0.95, 0.05, 'timber', 0.72)
+      for (const su of [-tl / 2 + 0.08, tl / 2 - 0.08]) for (const sv of [-0.38, 0.38]) put(su, sv, 0.06, 0.06, 0.72, 'dark')
+      const step = tl / seats
+      for (let i = 0; i < seats; i++) for (const sv of [-1, 1]) {
+        const su = -tl / 2 + step * (i + 0.5)
+        put(su, sv * 0.72, 0.44, 0.42, 0.45, 'fabricWarm')
+        put(su, sv * 0.93, 0.44, 0.05, 0.9, 'fabricWarm')
       }
       break
     }
     case 'kitchen': {
-      if (LU < 2 || LV < 1.6) return
-      const run = Math.min(LU - 2 * e, 3.6)
-      put(0, LV / 2 - e - 0.3, run, 0.6, 0.88, m.white)
-      put(0, LV / 2 - e - 0.3, run, 0.62, 0.04, m.dark, 0.88)
-      put(0, LV / 2 - e - 0.17, run, 0.35, 0.7, m.white, 1.5)
-      put(-LU / 2 + e + 0.36, -LV / 2 + e + 0.36, 0.7, 0.7, 1.85, m.steel)
-      if (LV > 3) put(0.2, -0.2, 1.4, 0.8, 0.9, m.timber)
+      if (LU < 1.8 || LV < 1.5) return items
+      // cabinets in 60 cm modules, so a door or window only removes the module in its way
+      const run = Math.min(LU - 2 * e - 0.75, 4.2)
+      const n = Math.max(1, Math.floor(run / 0.6))
+      const start = -LU / 2 + e + 0.75
+      for (let i = 0; i < n; i++) {
+        const u = start + 0.3 + i * 0.6
+        put(u, LV / 2 - e - 0.3, 0.6, 0.6, 0.88, 'white')
+        put(u, LV / 2 - e - 0.3, 0.6, 0.62, 0.04, 'dark', 0.88)
+        put(u, LV / 2 - e - 0.17, 0.6, 0.35, 0.7, 'white', 1.5)
+        if (i === 1) put(u, LV / 2 - e - 0.3, 0.5, 0.45, 0.02, 'steel', 0.92)
+      }
+      put(-LU / 2 + e + 0.36, LV / 2 - e - 0.36, 0.7, 0.7, 1.85, 'steel')
+      if (LV > 3 && LU > 2.8) put(0.2, -0.3, Math.min(1.6, LU - 1.6), 0.8, 0.9, 'timber')
       break
     }
     case 'bath': {
-      if (LU < 1.4 || LV < 1.2) return
-      put(-LU / 2 + e + 0.45, -LV / 2 + e + 0.45, 0.9, 0.9, 0.06, m.white)
-      put(LU / 2 - e - 0.3, -LV / 2 + e + 0.25, 0.38, 0.5, 0.42, m.white)
-      put(LU / 2 - e - 0.3, -LV / 2 + e + 0.08, 0.4, 0.18, 0.8, m.white)
-      put(0.1, LV / 2 - e - 0.22, 0.6, 0.45, 0.85, m.white)
+      if (LU < 1.3 || LV < 1.1) return items
+      const sh = Math.min(0.9, LV - 0.3)
+      put(-LU / 2 + e + sh / 2, -LV / 2 + e + sh / 2, sh, sh, 0.06, 'white')
+      put(-LU / 2 + e + sh / 2, -LV / 2 + e + sh / 2, sh, sh, 1.9, 'glass', 0.06)
+      put(LU / 2 - e - 0.3, -LV / 2 + e + 0.25, 0.38, 0.5, 0.42, 'white')
+      put(LU / 2 - e - 0.3, -LV / 2 + e + 0.08, 0.4, 0.18, 0.8, 'white')
+      put(LU / 2 - e - 0.35, LV / 2 - e - 0.22, 0.55, 0.42, 0.85, 'white')
       break
     }
     case 'office': {
-      if (LU < 2 || LV < 1.8) return
-      put(0, -LV / 2 + e + 0.35, 1.4, 0.7, 0.05, m.timber, 0.72)
-      for (const su of [-0.65, 0.65]) put(su, -LV / 2 + e + 0.35, 0.05, 0.65, 0.72, m.dark)
-      put(0, -LV / 2 + e + 1.0, 0.55, 0.55, 0.48, m.dark)
-      put(LU / 2 - e - 0.2, 0.3, 0.35, 1.2, 1.9, m.timber)
+      if (LU < 1.8 || LV < 1.6) return items
+      put(0, -LV / 2 + e + 0.35, 1.4, 0.7, 0.05, 'timber', 0.72)
+      for (const su of [-0.65, 0.65]) put(su, -LV / 2 + e + 0.35, 0.05, 0.65, 0.72, 'dark')
+      put(0, -LV / 2 + e + 1.0, 0.55, 0.55, 0.48, 'dark')
+      put(LU / 2 - e - 0.2, 0.3, 0.35, 1.2, 1.9, 'timber')
       break
     }
     case 'garage': {
-      if (LU < 5 || LV < 2.6) return
-      put(0, 0, 4.4, 1.8, 0.75, m.car, 0.18)
-      put(-0.2, 0, 2.3, 1.62, 0.55, m.car, 0.9)
-      put(-0.2, 0, 2.2, 1.64, 0.45, m.glass, 0.95)
-      for (const su of [-1.4, 1.4]) for (const sv of [-0.82, 0.82]) put(su, sv, 0.64, 0.24, 0.64, m.dark)
+      if (LU < 5 || LV < 2.6) return items
+      put(0, 0, 4.4, 1.8, 0.75, 'car', 0.18)
+      put(-0.2, 0, 2.3, 1.62, 0.55, 'car', 0.9)
+      put(-0.2, 0, 2.2, 1.64, 0.45, 'glass', 0.95)
+      for (const su of [-1.4, 1.4]) for (const sv of [-0.82, 0.82]) put(su, sv, 0.64, 0.24, 0.64, 'dark')
       break
     }
     case 'store': {
-      if (LU < 1.2 || LV < 1) return
-      put(0, -LV / 2 + e + 0.22, Math.min(LU - 2 * e, 2.4), 0.42, 1.9, m.timber)
+      if (LU < 1 || LV < 0.9) return items
+      put(0, -LV / 2 + e + 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, 'timber')
+      if (LV > 1.6) put(0, LV / 2 - e - 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, 'timber')
       break
     }
+  }
+  // the main piece (bed, sofa, table, desk, car) anchors the set: without it, nothing goes in
+  if (items.length && ['bedroom', 'living', 'dining', 'office', 'garage'].includes(type)) items[0].key = true
+  if (type === 'dining') { const t = items.find((i) => i.h === 0.05); if (t) { items[0].key = false; t.key = true } }
+  return items
+}
+
+/** Lay out a zone, trying the four mirrorings; keep the one that blocks the fewest doors and windows. */
+function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[]) {
+  const W = z.w * s, D = z.h * s
+  const cx = X(z.x + z.w / 2), cz = Z(z.y + z.h / 2)
+  const alongX = W >= D
+  const LU = alongX ? W : D, LV = alongX ? D : W
+  const items = layout(z.type, z.name, LU, LV)
+  if (!items.length) return
+  type V = { fu: number; fv: number; du: number; dv: number }
+  const world = (it: Item, t: V) => {
+    const u = it.u * t.fu + t.du, v = it.v * t.fv + t.dv
+    return alongX ? { x: cx + u, z: cz + v, sx: it.su, sz: it.sv } : { x: cx + v, z: cz + u, sx: it.sv, sz: it.su }
+  }
+  const fits = (t: V) => items.every((it) => Math.abs(it.u * t.fu + t.du) + it.su / 2 <= LU / 2 + 1e-6 && Math.abs(it.v * t.fv + t.dv) + it.sv / 2 <= LV / 2 + 1e-6)
+  const hits = (it: Item, t: V) => {
+    if (it.h < 0.05) return false // rugs can lie anywhere
+    const w = world(it, t)
+    return blockers.some((b) => {
+      if (b.tallOnly && it.h + (it.y0 ?? 0) < 1.2) return false
+      const dx = Math.max(Math.abs(b.x - w.x) - w.sx / 2, 0), dz = Math.max(Math.abs(b.z - w.z) - w.sz / 2, 0)
+      return dx * dx + dz * dz < b.r * b.r
+    })
+  }
+  // try mirrorings and small slides; prefer layouts that keep the main piece, block least, move least
+  let best: { t: V; cost: number } | null = null
+  for (const fu of [1, -1]) for (const fv of [1, -1]) for (const du of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]) for (const dv of [0, 0.3, -0.3]) {
+    const t = { fu, fv, du, dv }
+    if ((du || dv) && !fits(t)) continue
+    let cost = Math.abs(du) * 0.05 + Math.abs(dv) * 0.05
+    for (const it of items) if (hits(it, t)) cost += it.key ? 100 : it.su * it.sv
+    if (!best || cost < best.cost - 1e-6) best = { t, cost }
+  }
+  if (!best || best.cost >= 100) return // the main piece can't go anywhere: leave the room empty
+  for (const it of items) {
+    if (hits(it, best.t)) continue
+    const w = world(it, best.t)
+    const g = box(w.sx, it.h, w.sz, w.x, (it.y0 ?? 0) + it.h / 2 + 0.03, w.z, 0)
+    const mesh = new THREE.Mesh(g, it.mat === 'glass' ? m.glass : (m[it.mat] as THREE.Material))
+    mesh.castShadow = it.mat !== 'glass' && it.mat !== 'rug'
+    mesh.receiveShadow = true
+    group.add(mesh)
   }
 }
 

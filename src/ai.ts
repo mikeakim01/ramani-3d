@@ -1,4 +1,5 @@
 import type { RoomType } from './types'
+import { CLAUDE_ENABLED } from './config'
 
 /** Claude reading the plan, through the artifact viewer's `sample` capability. */
 type SampleFn = ((input: string, opts?: Record<string, unknown>) => Promise<{ text: string }>) & {
@@ -36,6 +37,7 @@ const TYPES: RoomType[] = ['living', 'bedroom', 'kitchen', 'dining', 'bath', 'of
 let availPromise: Promise<'sample' | 'server' | null> | null = null
 export function aiMode(): Promise<'sample' | 'server' | null> {
   if (availPromise) return availPromise
+  if (!CLAUDE_ENABLED) return (availPromise = Promise.resolve(null))
   availPromise = getSample().then(async (s) => {
     if (s) return 'sample' as const
     if (!/^https?:$/.test(location.protocol)) return null
