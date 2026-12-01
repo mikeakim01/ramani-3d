@@ -247,3 +247,39 @@
 ### F28. claude.ai artifact build (single file + `ocr/`)
 - **Status:** ❓ published, not verified in the real viewer.
 - **Risk:** L.
+
+## Environment Studio (added 2 December 2026)
+
+All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. Files: `src/env/*`, `src/env/ui/*`, `viewer.ts`.
+
+### F29. Environment Studio workspace
+- **What:** the *Environment* button in the 3D view opens a workspace with a library (left), the model (centre), properties (right), presets/time/quality/toggles (top), tools (under the top bar) and a status line with a frame-rate readout.
+- **Status:** ✅ verified (opens with a default neighbourhood; thumbnails render). ✅ manual: desktop and phone layouts.
+- **Risk:** M (React panels around the imperative viewer).
+
+### F30. 3D people
+- **What:** five characters, three builds, five outfits, colours; seven animations with speed; on the ground or indoor floor; size limited to 85–115 %.
+- **Status:** ✅ verified (add, ground placement, animation plays, move, rotate, walk, gizmo move, undo, duplicate, delete; still on the ground after a slope).
+- **Limits:** stylised, built in code (see `OUTSTANDING_ISSUES.md` E1); seated people don't snap to seats.
+
+### F31. Trees, plants, outdoor objects and lights
+- **Status:** ✅ verified (drag-and-drop a tree, resize). ✅ manual: every asset rendered in the presets and thumbnails.
+
+### F32. Grass and ground painting; planting zones
+- **Status:** ✅ verified (paint dry grass; grass instances appear; planting zone of instanced plants).
+
+### F33. Terrain
+- **Status:** ✅ verified (slope; ground under the building stays at the floor).
+- **Limits:** the raise/lower/smooth/flatten brushes are ✅ manual only.
+
+### F34. Roads, driveways, paths, walls, fences, hedges
+- **Status:** ✅ verified through the presets (six lines each). Drawing point to point is ✅ manual.
+
+### F35. Neighbouring houses (max 3)
+- **Status:** ✅ verified (three by default; add behind; overlap warning; a file with five opens with three). Unit-tested: limit, placement outside the plot for every street direction.
+
+### F36. Presets, time of day, quality, visibility
+- **Status:** ✅ verified (apply Japanese and undo it; night lamps; Low quality drops grass and animation; surroundings off/on; people out of view not animated).
+
+### F37. Save, restore, autosave, export with surroundings
+- **Status:** ✅ verified (project file holds the environment; reopening gives the same; autosave survives a reload; GLB has the building, surroundings and skinned people). The building's walls, openings, labels and 3D geometry are checked unchanged after all environment edits.

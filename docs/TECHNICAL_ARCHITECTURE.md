@@ -48,6 +48,16 @@ There's no router, no server database and no accounts. Projects live in the brow
 | `config.ts` | 6 | Feature flags (`CLAUDE_ENABLED = false`) |
 | `sample.ts` | 163 | Draws the demo house plan |
 | `status.ts` | 192 | `/status` page checks |
+| `env/model.ts` | The surroundings' data (`project.environment`): terrain heightfield and ground paint (base64 grids), objects, lines, planting zones, neighbours (max 3); terrain shaping that keeps the building's ground at 0; neighbour placement and overlap checks. No three.js |
+| `env/catalog.ts` | Asset library metadata: name, tab, group, size, materials, licence, `file` (for a future GLB) |
+| `env/builders.ts` | Trees, plants, outdoor objects, lights and neighbour houses as cached, merged parts (one geometry per material); tree LOD |
+| `env/people.ts` | Rigged, skinned people (17 bones) and their AnimationMixer clips |
+| `env/terrain.ts` | Terrain mesh with a ground-atlas shader (soft-blended painted cells, distant fade); instanced grass |
+| `env/atmosphere.ts` | Sky, sun, fog, exposure and lamp level per time of day |
+| `env/scene.ts` | Builds and syncs the surroundings from the data, rebuilding only changed items; animates visible people; guides; export prep |
+| `env/presets.ts` | Six presets in street axes (fit any building and entrance side); custom presets |
+| `env/thumbs.ts` | Library thumbnails from an offscreen renderer |
+| `env/ui/*.tsx` | Environment Studio panels (React, lazy-loaded) |
 | `style.css` | 444 | All styles. Ferrari-inspired tokens, dark-first `light-dark()` colours |
 
 `api/health.ts` reports whether the server is up (and, with `?deep=1`, whether the Anthropic key works). `api/read-plan.ts` is the Claude read/refine proxy, which is dormant.
@@ -72,6 +82,7 @@ Room     // derived by findRooms(); never stored. Named rooms: id 'room-<labelId
 - **Pixels stay at the edges:** detection, OCR, labels and scoring run on drawing pixels (`PlanPx`), and `fromPx` converts the result once.
 - **One level today.** The model holds `levels[]`, so multi-level work (Phase 2) needs no format change. `objects[]` is reserved for stored furniture (Phase 1).
 - **Saved file:** `{ app: 'ramani3d', v: 3, project }` (`*.ramani.json`). `readProject` also opens v2 files (pixels plus `scale`) and converts them; `normalise()` fills missing fields.
+- **Surroundings:** `environment?` holds `settings` (visible, preset, time, quality, toggles, main plot, street direction), `terrain` (centre, size, height grid, paint grid, base ground, shape), `objects` (asset, position, lift, rotation, per-axis scale, material, visibility, lock, animation, look), `lines`, `zones` and `neighbours` (slot, style, roof, colours, distance, shift, rotation, scale). Stable ids throughout. Optional: files without it are unchanged.
 - **Autosave:** IndexedDB database `ramani3d`, store `autosave`, key `current` → `{ file, step, savedAt }`. Written on every commit. Older `localStorage` keys (`ramani3d.v3`, `ramani3d.v2`) are read once, moved across, and removed.
 
 ## 4. Data flow

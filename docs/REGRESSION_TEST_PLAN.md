@@ -55,6 +55,10 @@ RAMANI_EXTRA_PDF=/path/to/plan.pdf python tests/e2e/regression.py
 | 32 | Phone: no sideways scrolling | PASS |
 | 33 | Status page resolves | PASS |
 
+### Environment Studio suite (`tests/e2e/environment.py`): 39 of 39 pass (2 December 2026)
+
+Runs the same way (`python tests/e2e/environment.py` against `vite preview`). It covers the brief's testing list: adding, moving, rotating, animating and grounding a person; grass; trees; planting zones; terrain; neighbours and the three-house limit; saving, restoring and autosaving; the visibility toggle; GLB export; many assets (145 added in 48 ms with software GL; moving one rebuilds only it, 5.5 ms); and that the building's data and 3D geometry are unchanged.
+
 **Manual reference run, same day:** the A-101 ground-floor CAD PDF (client drawing, not in the repo) gave 19 walls, 10 doors, 14 windows and 13 of 13 room names, with the scale read from the 14.00 m dimension. That's within 0.1% of the true scale.
 
 ## 2. Manual checks (not yet automated)
@@ -70,7 +74,7 @@ Run these before a release, or when touching the related code:
 - **Dark and light themes.**
 - **Production after deploy:** `/status` is green; `/ocr/worker.js` is served.
 
-## 3. Unit tests (Vitest): 42, all passing
+## 3. Unit tests (Vitest): 54, all passing
 
 `npm run check` runs them with the type check and lint. Files in `src/__tests__/`:
 
@@ -82,6 +86,7 @@ Run these before a release, or when touching the related code:
 | `history.test.ts` | Diff/apply round trips (add, delete, move, nested openings); drawing never copied; store undo/redo labels |
 | `storage.test.ts` | Autosave save/resume; 8 MB drawing; legacy v2 localStorage migration; refused storage gives a readable reason; clear |
 | `geometry.test.ts` | Length/direction, projection, pieces around (overlapping) openings, wall bounds, room under a point |
+| `env-model.test.ts` | Environment: default plot, three-neighbour limit (on add and on open), neighbours outside the plot for every street direction, overlap warnings, flat ground under the building for slopes/raised/sculpting, bilinear heights, painting, save/restore, old files without an environment, undo of a move, rescale |
 
 Still to add: `match.scoreCandidate` on synthetic masks; a performance budget test.
 
@@ -92,12 +97,12 @@ Still to add: `match.scoreCandidate` on synthetic masks; a performance budget te
 | A. Upload and analysis | checks 1–2, 26–31 |
 | B. 2D editing | 11–17 |
 | C. 3D generation | 3, 6, 7 |
-| D. Select and manipulate 3D objects | *Phase 1: to add* |
+| D. Select and manipulate 3D objects | environment suite (people, trees); building objects: *Phase 1* |
 | E. Wall properties with accurate dimensions | *Phase 1: to add* (exact-length field exists in 2D, manual) |
 | F. 2D ↔ 3D sync | *Phase 1: to add* |
 | G. Undo / redo | 12, 13; unit: history |
 | H. Save / restore without loss | 10, 19–25; unit: model, storage |
-| I. Furniture place / reposition | *Phase 1: to add* |
+| I. Furniture place / reposition | outdoor furniture: environment suite; indoor: *Phase 1* |
 | J. Materials | *Phase 4: to add* |
 | K. Orbit and walk | 4, 5 |
 | L. GLB valid | 9 |

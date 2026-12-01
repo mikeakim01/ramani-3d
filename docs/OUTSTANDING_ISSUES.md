@@ -1,7 +1,7 @@
 # Ramani 3D — Outstanding Issues
 
 Known problems and gaps that are not fixed yet. Updated at the end of each phase.
-**Last updated:** 1 December 2026, end of Phase 0 (commit `31a61e6`).
+**Last updated:** 2 December 2026, Environment Studio.
 
 Severity: **High** — wrong result a person will likely meet; **Medium** — wrong result in some plans, or a missing safeguard; **Low** — rough edge.
 
@@ -25,6 +25,18 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | M4 | Every change rebuilds the whole 3D scene (6–24 ms on a house; will grow with furniture). | Low today | Measured in the audit. | Phase 1, step 6. |
 | M5 | Only one autosave slot; no project list or versions. | Medium | `storage.ts`. | Phase 6 (projects dashboard). |
 | M6 | `main.ts` is about 1,000 lines of hand-built UI. | Medium (maintainability) | — | Phase 1, step 1 (React shell). |
+
+## Environment Studio
+
+| # | Issue | Severity | Evidence | Planned |
+|---|---|---|---|---|
+| E1 | The built-in people are made in code: clearly 3D and animated, but stylised. The plan is to swap in Quaternius' CC0 "Universal Base Characters" + "Universal Animation Library" once the zips are attached (the workspace can't download them). The catalogue has a `file` field for this; the GLB loader and bone-name mapping are written when the files arrive. | Medium | Screenshots in this session. | When the files are attached. |
+| E2 | The move/rotate/resize handles work on placed objects and people only. Roads, walls, zones and neighbours are edited with fields; a road's points can't be dragged (only the last point removed). | Medium | `viewer.ts` select(). | Phase 1 (3D selection for everything). |
+| E3 | Seated people don't snap to the nearest bench or chair; they sit at 45 cm where they are placed. | Low | Presets place them on seats. | Later. |
+| E4 | Frame rate was only measured under software rendering (2–4 fps for a full preset). Not yet measured on a real GPU or a low-end phone. Low quality turns off grass and animation for weak devices. | Medium | e2e readout. | Measure on real devices. |
+| E5 | GLB export: people go out in their current pose without animations, and the terrain in its base colour (the painted blend is a custom shader). | Low | `scene.ts` exportPrep. | Bake the ground to a texture on export. |
+| E6 | Saved custom presets live in this browser (localStorage), not in the project file. | Low | `presets.ts`. | Move to IndexedDB / project with the projects dashboard. |
+| E7 | Neighbouring houses are simple massing models by design (secondary), with no interiors. | Low | — | — |
 
 ## Platform and verification
 

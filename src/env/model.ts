@@ -445,7 +445,7 @@ export function addNeighbour(env: Environment, style = 'modern', slot?: Slot): A
   const d = NEIGHBOUR_DEFAULTS[style] ?? NEIGHBOUR_DEFAULTS.modern
   const n: Neighbour = {
     id: envId('nb'), slot: at, style, roof: d.roof, colour: d.colour, roofColour: d.roofColour,
-    distance: 3, shift: 0, rot: 0, scale: 1, visible: true,
+    distance: 4, shift: 0, rot: 0, scale: 0.85, visible: true,
   }
   env.neighbours.push(n)
   return { ok: true, neighbour: n }

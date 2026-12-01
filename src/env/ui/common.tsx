@@ -1,5 +1,5 @@
 /** Small shared controls for the Environment Studio panels. */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { StoreApi } from 'zustand/vanilla'
 import type { Viewer } from '../../viewer'
 import type { Project } from '../../model'
@@ -66,6 +66,48 @@ export function Num({ value, onChange, step = 0.1, min, max, digits = 2, suffix 
       <input type="number" inputMode="decimal" step={step} min={min} max={max} value={text} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
       {suffix && <i>{suffix}</i>}
     </span>
+  )
+}
+
+/** a name field that records one change when you finish typing (blur or Enter), not one per key */
+export function NameInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const done = () => { const t = text.trim(); if (t && t !== value) onChange(t); else setText(value) }
+  return <input className="es-name" value={text} aria-label="Name" onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+}
+
+/** a colour picker that records one change when the picker closes (native change), not one per drag step */
+export function ColorInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  const ref = useRef<HTMLInputElement>(null)
+  const cb = useRef(onChange); cb.current = onChange
+  useEffect(() => {
+    const el = ref.current!
+    el.value = value
+    const h = () => { if (el.value !== value) cb.current(el.value) }
+    el.addEventListener('change', h)
+    return () => el.removeEventListener('change', h)
+  }, [value])
+  return <input ref={ref} type="color" aria-label={label} defaultValue={value} />
+}
+
+/** a slider that shows its value while dragging and records one change on release */
+export function Range({ value, min, max, step, onChange, label, format }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; label: string; format: (v: number) => string }) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  const ref = useRef<HTMLInputElement>(null)
+  const cb = useRef(onChange); cb.current = onChange
+  useEffect(() => {
+    const el = ref.current!
+    const h = () => cb.current(parseFloat(el.value))
+    el.addEventListener('change', h)
+    return () => el.removeEventListener('change', h)
+  }, [])
+  return (
+    <label className="es-field">
+      <span>{label}: {format(v)}</span>
+      <input ref={ref} type="range" min={min} max={max} step={step} value={v} onChange={(e) => setV(parseFloat(e.target.value))} />
+    </label>
   )
 }
 

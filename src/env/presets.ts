@@ -280,7 +280,7 @@ export function buildPreset(id: string, b: Rect, entry: Entry | null, keep: Rect
   // three neighbours, styled for the preset
   pre.neighbours.forEach((n, i) => {
     const r = addNeighbour(e, n.style, (['left', 'right', 'behind'] as Slot[])[i])
-    if (r.neighbour) Object.assign(r.neighbour, { roof: n.roof, colour: n.colour, roofColour: n.roofColour, distance: 2 } satisfies Partial<Neighbour>)
+    if (r.neighbour) Object.assign(r.neighbour, { roof: n.roof, colour: n.colour, roofColour: n.roofColour, distance: 3 } satisfies Partial<Neighbour>)
   })
   return e
 }

@@ -69,6 +69,12 @@ Goal: the foundations the 3D editor needs, with **no visible behaviour change**.
 
 Done-when check: regression 32 of 33 (the scan-like JPG is the known failure, listed in `OUTSTANDING_ISSUES.md`); v2 files and v2 autosaves open; model, migration, history and storage have unit tests; no visible change apart from the clearer undo messages and the autosave notice.
 
+## 3b. Environment Studio (added 2 December 2026, before Phase 1)
+
+Requested separately (the "Living environment & human simulation" brief) and built before Phase 1 by agreement, with its panels in React as the first piece of the Phase 1 shell. Done: see `CHANGELOG.md` and features F29–F37. It already provides parts of Phase 1 for the surroundings: raycast selection, a transform gizmo, duplicate/delete/hide/lock, selective rebuilds. Phase 1 extends these to the building's own walls, openings and furniture, and moves the rest of the UI into the React shell.
+
+Next for the environment: swap in the CC0 Quaternius people when the files are attached; drag handles for road/wall points; measure frame rate on real devices (`OUTSTANDING_ISSUES.md` E1–E7).
+
 ## 4. Phase 1: Professional 3D editor (the brief's first priority)
 
 Delivered in this order, each step usable on its own:

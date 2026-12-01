@@ -4,7 +4,7 @@ import { BUILDS, OUTFITS, SKIN_TONES, defaultLook, type Look } from '../people'
 import { SLOTS, collisions, shapeTerrain, type EnvLine, type EnvObject, type Environment, type Neighbour, type PlantingZone } from '../model'
 import { ROOF_STYLES, type RoofStyle } from '../../roof'
 import type { EnvPick } from '../../viewer'
-import { Field, Num, Seg, Toggle, deg, rad, type StudioApi } from './common'
+import { ColorInput, Field, NameInput, Num, Range, Seg, Toggle, deg, rad, type StudioApi } from './common'
 
 interface Props {
   api: StudioApi
@@ -56,7 +56,7 @@ function ObjectPanel({ o, edit }: { o: EnvObject; edit: (l: string, f: () => voi
     <>
       <header className="es-head">
         <small>{person ? 'Person' : a?.group ?? o.category}</small>
-        <input className="es-name" value={o.name} aria-label="Name" onChange={(e) => edit('Rename', () => { o.name = e.target.value })} />
+        <NameInput value={o.name} onChange={(t) => edit('Rename', () => { o.name = t })} />
       </header>
       <div className="es-row2">
         <Field label="X"><Num value={o.x} suffix="m" onChange={(v) => edit(`Move ${o.name}`, () => { o.x = v })} /></Field>
@@ -95,9 +95,7 @@ function ObjectPanel({ o, edit }: { o: EnvObject; edit: (l: string, f: () => voi
           </Field>
           {(o.anim?.clip === 'sit' || o.anim?.clip === 'relax') && <p className="es-note">Seated people need something to sit on: a bench, chair or lounger at about 45 cm.</p>}
           {o.anim?.clip === 'walk' && <p className="es-note">Walkers pace 6 m back and forth along the way they face.</p>}
-          <Field label={`Animation speed: ${(o.anim?.speed ?? 1).toFixed(2)}×`}>
-            <input type="range" min={0.25} max={2} step={0.05} value={o.anim?.speed ?? 1} onChange={(e) => edit('Change speed', () => { o.anim = { clip: o.anim?.clip ?? 'idle', speed: parseFloat(e.target.value) } })} />
-          </Field>
+          <Range label="Animation speed" value={o.anim?.speed ?? 1} min={0.25} max={2} step={0.05} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => edit('Change animation speed', () => { o.anim = { clip: o.anim?.clip ?? 'idle', speed: v } })} />
           <Field label="Build"><Seg label="Build" value={look.build} options={BUILDS} onChange={(v) => setLook('build', v)} /></Field>
           <Field label="Clothing">
             <select value={look.outfit} onChange={(e) => setLook('outfit', e.target.value)}>
@@ -108,9 +106,9 @@ function ObjectPanel({ o, edit }: { o: EnvObject; edit: (l: string, f: () => voi
             <div className="es-swatches">{SKIN_TONES.map((c) => <button key={c} type="button" aria-label={`Skin tone ${c}`} className={look.skin === c ? 'on' : ''} style={{ background: c }} onClick={() => setLook('skin', c)} />)}</div>
           </Field>
           <div className="es-row3">
-            <Field label="Top"><input type="color" value={look.top} onChange={(e) => setLook('top', e.target.value)} /></Field>
-            <Field label="Bottom"><input type="color" value={look.bottom} onChange={(e) => setLook('bottom', e.target.value)} /></Field>
-            <Field label="Hair"><input type="color" value={look.hair} onChange={(e) => setLook('hair', e.target.value)} /></Field>
+            <Field label="Top"><ColorInput label="Top colour" value={look.top} onChange={(c) => setLook('top', c)} /></Field>
+            <Field label="Bottom"><ColorInput label="Bottom colour" value={look.bottom} onChange={(c) => setLook('bottom', c)} /></Field>
+            <Field label="Hair"><ColorInput label="Hair colour" value={look.hair} onChange={(c) => setLook('hair', c)} /></Field>
           </div>
         </>
       )}
@@ -133,7 +131,7 @@ function LinePanel({ l, edit }: { l: EnvLine; edit: (l: string, f: () => void) =
     <>
       <header className="es-head">
         <small>{t.name}</small>
-        <input className="es-name" value={l.name} aria-label="Name" onChange={(e) => edit('Rename', () => { l.name = e.target.value })} />
+        <NameInput value={l.name} onChange={(t) => edit('Rename', () => { l.name = t })} />
       </header>
       <p className="es-meta">{l.points.length} points · {length.toFixed(1)} m long</p>
       <div className="es-row2">
@@ -158,7 +156,7 @@ function ZonePanel({ z, edit }: { z: PlantingZone; edit: (l: string, f: () => vo
     <>
       <header className="es-head">
         <small>Planting zone</small>
-        <input className="es-name" value={z.name} aria-label="Name" onChange={(e) => edit('Rename', () => { z.name = e.target.value })} />
+        <NameInput value={z.name} onChange={(t) => edit('Rename', () => { z.name = t })} />
       </header>
       <Field label="Plant">
         <select value={z.asset} onChange={(e) => edit('Change plant', () => { z.asset = e.target.value })}>
@@ -199,8 +197,8 @@ function NeighbourPanel({ n, edit }: { n: Neighbour; edit: (l: string, f: () => 
         </select>
       </Field>
       <div className="es-row2">
-        <Field label="Walls"><input type="color" value={n.colour} onChange={(e) => edit('Change colour', () => { n.colour = e.target.value })} /></Field>
-        <Field label="Roof colour"><input type="color" value={n.roofColour} onChange={(e) => edit('Change colour', () => { n.roofColour = e.target.value })} /></Field>
+        <Field label="Walls"><ColorInput label="Wall colour" value={n.colour} onChange={(c) => edit('Change colour', () => { n.colour = c })} /></Field>
+        <Field label="Roof colour"><ColorInput label="Roof colour" value={n.roofColour} onChange={(c) => edit('Change colour', () => { n.roofColour = c })} /></Field>
       </div>
       <div className="es-row2">
         <Field label="Gap from your plot" hint="Negative pulls it in: you'll be warned of overlaps"><Num value={n.distance} min={-30} max={60} suffix="m" onChange={(v) => edit('Move neighbour', () => { n.distance = v })} /></Field>

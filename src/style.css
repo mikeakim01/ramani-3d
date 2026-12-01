@@ -536,3 +536,13 @@ td:last-child { text-align: right; padding-left: 12px }
   .es-left { top: auto; bottom: 38px; width: 100%; height: 36vh; border-right: 0 }
   .es-right { top: calc(var(--es-top, 98px) + 44px); width: min(300px, 92vw); bottom: calc(36vh + 44px); }
 }
+.es-toggle, .es-tools button { flex: none; white-space: nowrap }
+@media (max-width: 760px) {
+  .es-top { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px }
+  .es-group { flex: none }
+  .es-right-end { margin-left: 0 }
+  .es-sel select { min-width: 130px }
+  .es-right { left: 8px; right: 8px; width: auto }
+  .es:not(.has-sel) .es-right { display: none }
+  .es-status { font-size: 12px }
+}

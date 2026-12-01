@@ -15,6 +15,8 @@ const REPEAT = 2.4
 // ------------------------------------------------------------------ atlas
 
 let atlas: THREE.CanvasTexture | null = null
+/** each tile's average colour (linear), used where the pattern is too small to see */
+const avg: THREE.Color[] = []
 
 /** draw one seamless tile per ground type (wrap-around drawing keeps the edges continuous) */
 export function groundAtlas(): THREE.CanvasTexture {
@@ -71,6 +73,13 @@ export function groundAtlas(): THREE.CanvasTexture {
     }
     g.restore()
   })
+  // measure each tile's real average so distant ground matches the near pattern
+  GROUNDS.forEach((_, i) => {
+    const d = g.getImageData((i % COLS) * TILE, Math.floor(i / COLS) * TILE, TILE, TILE).data
+    let r = 0, gg = 0, b = 0, n = 0
+    for (let k = 0; k < d.length; k += 4 * 7) { r += d[k]; gg += d[k + 1]; b += d[k + 2]; n++ }
+    avg[i] = new THREE.Color().setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace)
+  })
   atlas = new THREE.CanvasTexture(c)
   atlas.colorSpace = THREE.SRGBColorSpace
   atlas.anisotropy = 8
@@ -107,6 +116,7 @@ export function makeTerrain(t: Terrain, X: (v: number) => number, Z: (v: number)
     uBase: { value: groundIndex(t.base) },
     uRepeat: { value: REPEAT },
     uGrid: { value: t.grid ? 1 : 0 },
+    uAvg: { value: GROUNDS.map((_, i) => avg[i] ?? new THREE.Color(0.4, 0.5, 0.3)) },
   }
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 })
   mat.onBeforeCompile = (sh) => {
@@ -119,16 +129,21 @@ export function makeTerrain(t: Terrain, X: (v: number) => number, Z: (v: number)
 varying vec2 vWXZ;
 uniform sampler2D uIndex; uniform sampler2D uAtlas;
 uniform vec2 uOrigin; uniform float uCell; uniform float uM; uniform float uBase; uniform float uRepeat; uniform float uGrid;
+uniform vec3 uAvg[${GROUNDS.length}];
 float gid(vec2 c) {
   c = clamp(c, vec2(0.0), vec2(uM - 1.0));
   float v = floor(texture2D(uIndex, (c + 0.5) / uM).r * 255.0 + 0.5);
   return v < 0.5 ? uBase : v;
 }
+float farMix;
 vec3 tileCol(float id, vec2 uv, vec2 dx, vec2 dy) {
   float t = id - 1.0;
+  vec3 flat_ = uAvg[int(clamp(t, 0.0, ${GROUNDS.length - 1}.0))];
+  if (farMix > 0.999) return flat_;
   vec2 cell = vec2(mod(t, ${COLS}.0), floor(t / ${COLS}.0));
   vec2 a = (cell + 0.015 + fract(uv) * 0.97) / ${COLS}.0;
-  return textureGrad(uAtlas, vec2(a.x, 1.0 - a.y), dx * 0.97 / ${COLS}.0, -dy * 0.97 / ${COLS}.0).rgb;
+  vec3 near = textureGrad(uAtlas, vec2(a.x, 1.0 - a.y), dx * 0.97 / ${COLS}.0, -dy * 0.97 / ${COLS}.0).rgb;
+  return mix(near, flat_, farMix);
 }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -137,6 +152,8 @@ float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
 vec2 pc = (vWXZ - uOrigin) / uCell - 0.5;
 vec2 i0 = floor(pc); vec2 f = smoothstep(0.2, 0.8, fract(pc));
 vec2 uv = vWXZ / uRepeat; vec2 ddx = dFdx(uv); vec2 ddy = dFdy(uv);
+// where one pixel covers a big part of a tile, the pattern would only alias: use the average
+farMix = smoothstep(0.22, 0.7, max(length(ddx), length(ddy)));
 vec3 c00 = tileCol(gid(i0), uv, ddx, ddy), c10 = tileCol(gid(i0 + vec2(1, 0)), uv, ddx, ddy);
 vec3 c01 = tileCol(gid(i0 + vec2(0, 1)), uv, ddx, ddy), c11 = tileCol(gid(i0 + vec2(1, 1)), uv, ddx, ddy);
 vec3 gc = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);

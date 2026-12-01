@@ -296,7 +296,7 @@ export function Studio({ api }: { api: StudioApi }) {
   const presetId = env.settings.preset ?? ''
 
   return (
-    <div className="es" ref={rootRef}>
+    <div className={`es ${sel ? 'has-sel' : ''}`} ref={rootRef}>
       <div className="es-top" ref={topRef} role="toolbar" aria-label="Environment tools">
         <div className="es-group">
           <label className="es-sel">Preset
