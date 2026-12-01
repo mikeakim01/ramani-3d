@@ -106,9 +106,19 @@ export function detectWalls(src: HTMLCanvasElement | HTMLImageElement, opt: Dete
   ]
   trimAtJunctions(segs)
   const maxGap = Math.max(110, ht * 22)
-  segs = joinCollinear(segs, maxGap, ink, W, H)
-  extendToWalls(segs, maxGap, ink, W, H)
+  const longGap = Math.max(maxGap, ht * 90)
+  // does this drawing show door swings? learn it from the gaps, then read with that in mind
+  // thin lines only (door swings, window symbols): ink with the walls and a margin around them removed
+  const wallNear = distTo(walls, W, H, 1)
+  const thin = new Uint8Array(W * H)
+  for (let i = 0; i < thin.length; i++) thin[i] = ink[i] && wallNear[i] > 2.5 ? 1 : 0
+  const stats = { doors: 0, swings: 0 }
+  joinCollinear(segs, maxGap, longGap, false, ink, thin, W, H, stats)
+  const swingMode = stats.swings >= 2 && stats.swings >= stats.doors * 0.4
+  segs = joinCollinear(segs, maxGap, longGap, swingMode, ink, thin, W, H)
+  extendToWalls(segs, maxGap, swingMode, ink, thin, W, H)
   segs = segs.filter((s) => s.s1 - s.s0 >= Math.max(12, ht * 3))
+  segs = keepConnected(segs)
 
   // back to image pixels
   const f = 1 / k
@@ -295,7 +305,8 @@ function trimAtJunctions(segs: Seg[]) {
 }
 
 /** Ink coverage across a gap: thin lines crossing most of it read as a window. */
-function gapKind(h: boolean, c: number, g0: number, g1: number, t: number, ink: Uint8Array, W: number, H: number): 'door' | 'window' {
+/** Share of the gap where ink crosses the wall line (window symbols are thin lines along the wall). */
+function gapCover(h: boolean, c: number, g0: number, g1: number, t: number, ink: Uint8Array, W: number, H: number) {
   let hit = 0, n = 0
   const half = Math.max(1, t / 2 - 0.5)
   for (let s = Math.ceil(g0 + 1); s < g1 - 1; s++) {
@@ -306,11 +317,65 @@ function gapKind(h: boolean, c: number, g0: number, g1: number, t: number, ink: 
       if (ink[y * W + x]) { hit++; break }
     }
   }
-  return n && hit / n > 0.6 ? 'window' : 'door'
+  return n ? hit / n : 0
 }
 
-/** Join collinear walls across short gaps; each gap becomes an opening. */
-function joinCollinear(segs: Seg[], maxGap: number, ink: Uint8Array, W: number, H: number): Seg[] {
+function gapKind(h: boolean, c: number, g0: number, g1: number, t: number, ink: Uint8Array, W: number, H: number): 'door' | 'window' {
+  return gapCover(h, c, g0, g1, t, ink, W, H) > 0.6 ? 'window' : 'door'
+}
+
+/**
+ * Is a door swing drawn at this gap? Looks for a quarter arc (solid or dashed) hinged at
+ * either end of the gap, on either side of the wall, with the gap as its radius — or two
+ * half-size arcs for a double door.
+ */
+function hasSwing(h: boolean, c: number, g0: number, g1: number, t: number, thin: Uint8Array, W: number, H: number) {
+  const gap = g1 - g0
+  if (gap < 6) return false
+  const at = (along: number, across: number) => {
+    const x = Math.round(h ? along : across), y = Math.round(h ? across : along)
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy
+      if (xx >= 0 && yy >= 0 && xx < W && yy < H && thin[yy * W + xx]) return true
+    }
+    return false
+  }
+  // a swing is a continuous sweep: enough hits overall and in each third of the quarter circle
+  const arc = (hinge: number, dir: 1 | -1, side: 1 | -1, r: number) => {
+    const thirds = [0, 0, 0], counts = [0, 0, 0]
+    for (let a = 12; a <= 78; a += 3) {
+      const th = (a * Math.PI) / 180
+      const k3 = a < 34 ? 0 : a < 56 ? 1 : 2
+      counts[k3]++
+      for (const k of [0.86, 0.95, 1.05, 1.14]) {
+        const rr = r * k
+        if (at(hinge + dir * rr * Math.cos(th), c + side * (t / 2 + rr * Math.sin(th)))) { thirds[k3]++; break }
+      }
+    }
+    const share = thirds.map((v, i) => v / counts[i])
+    return Math.min(...share) >= 0.3 && (thirds[0] + thirds[1] + thirds[2]) / (counts[0] + counts[1] + counts[2]) >= 0.45 ? 1 : 0
+  }
+  // the measured gap can include a cross wall's thickness when the door sits beside a corner,
+  // so also try hinges moved inward by up to one wall thickness
+  for (const side of [1, -1] as const) {
+    for (const d of [0, t * 0.5, t]) {
+      const r = gap - d
+      if (r < 6) continue
+      if (arc(g0 + d, 1, side, r) || arc(g1 - d, -1, side, r)) return true
+    }
+    if (arc(g0, 1, side, gap / 2) && arc(g1, -1, side, gap / 2)) return true
+  }
+  return false
+}
+
+/**
+ * Join collinear walls across gaps; each gap becomes an opening.
+ *  - window: thin lines run along the gap (any length up to `longGap`)
+ *  - door:   a gap up to `maxGap`; when the drawing shows door swings (`swingMode`),
+ *            only gaps with a swing count, so corridor openings and open-plan
+ *            boundaries stay open instead of turning into doors
+ */
+function joinCollinear(segs: Seg[], maxGap: number, longGap: number, swingMode: boolean, ink: Uint8Array, thin: Uint8Array, W: number, H: number, stats?: { doors: number; swings: number }): Seg[] {
   const out: Seg[] = []
   for (const dirH of [true, false]) {
     const list = segs.filter((s) => s.h === dirH).sort((p, q) => p.c - q.c || p.s0 - q.s0)
@@ -322,30 +387,40 @@ function joinCollinear(segs: Seg[], maxGap: number, ink: Uint8Array, W: number, 
       let grown = true
       while (grown) {
         grown = false
-        for (const q of list) {
-          if (used.has(q)) continue
+        // nearest collinear piece ahead first, so gaps are judged one at a time
+        const ahead = list
+          .filter((q) => !used.has(q) && q.s0 >= cur.s0)
+          .filter((q) => {
+            const tMax = Math.max(cur.t, q.t)
+            return Math.abs(q.c - cur.c) <= tMax * 0.6 && Math.abs(q.t - cur.t) <= tMax * 0.6
+          })
+          .sort((p, q) => p.s0 - q.s0)
+        for (const q of ahead) {
           const tMax = Math.max(cur.t, q.t)
-          if (Math.abs(q.c - cur.c) > tMax * 0.6 || Math.abs(q.t - cur.t) > tMax * 0.6) continue
           const gap = q.s0 - cur.s1
-          if (q.s0 < cur.s0) continue
-          if (gap < -tMax) {
-            // overlapping duplicate
+          if (gap <= 0) {
+            // touching or overlapping duplicate
             cur.s1 = Math.max(cur.s1, q.s1)
             used.add(q)
             grown = true
             continue
           }
-          if (gap > 0 && gap <= maxGap) {
-            cur.open.push({ m: (cur.s1 + q.s0) / 2, w: gap, kind: gapKind(dirH, cur.c, cur.s1, q.s0, cur.t, ink, W, H) })
-            cur.open.push(...q.open)
-            cur.s1 = q.s1
-            used.add(q)
-            grown = true
-          } else if (gap <= 0) {
-            cur.s1 = Math.max(cur.s1, q.s1)
-            used.add(q)
-            grown = true
+          if (gap > longGap) break
+          const cover = gapCover(dirH, cur.c, cur.s1, q.s0, cur.t, ink, W, H)
+          let kind: Gap['kind'] | null = null
+          if (cover > (gap > maxGap ? 0.85 : 0.6)) kind = 'window'
+          else if (gap <= maxGap) {
+            const swing = hasSwing(dirH, cur.c, cur.s1, q.s0, tMax, thin, W, H)
+            if (stats) { stats.doors++; if (swing) stats.swings++ }
+            if (swing || !swingMode) kind = 'door'
           }
+          if (!kind) break
+          cur.open.push({ m: (cur.s1 + q.s0) / 2, w: gap, kind })
+          cur.open.push(...q.open)
+          cur.s1 = q.s1
+          used.add(q)
+          grown = true
+          break
         }
       }
       out.push(cur)
@@ -354,8 +429,30 @@ function joinCollinear(segs: Seg[], maxGap: number, ink: Uint8Array, W: number, 
   return out
 }
 
+/** Keep the building: drop wall groups that touch nothing else (scale bars, title-block rules, furniture). */
+function keepConnected(segs: Seg[]): Seg[] {
+  const n = segs.length
+  if (n < 3) return segs
+  const parent = segs.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const rect = (s: Seg, pad: number) => {
+    const a0 = s.s0 - pad, a1 = s.s1 + pad, b0 = s.c - s.t / 2 - pad, b1 = s.c + s.t / 2 + pad
+    return s.h ? { x0: a0, x1: a1, y0: b0, y1: b1 } : { x0: b0, x1: b1, y0: a0, y1: a1 }
+  }
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++) {
+      const pad = Math.max(segs[i].t, segs[j].t) * 0.75 + 2
+      const a = rect(segs[i], pad), b = rect(segs[j], 0)
+      if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1) parent[find(i)] = find(j)
+    }
+  const total = new Map<number, number>()
+  segs.forEach((s, i) => total.set(find(i), (total.get(find(i)) ?? 0) + (s.s1 - s.s0)))
+  const biggest = Math.max(...total.values())
+  return segs.filter((_, i) => total.get(find(i))! >= biggest * 0.15)
+}
+
 /** A wall that stops short of a perpendicular wall (door beside a corner) is extended to it. */
-function extendToWalls(segs: Seg[], maxGap: number, ink: Uint8Array, W: number, H: number) {
+function extendToWalls(segs: Seg[], maxGap: number, swingMode: boolean, ink: Uint8Array, thin: Uint8Array, W: number, H: number) {
   for (const s of segs)
     for (const end of [0, 1] as const) {
       const e = end === 0 ? s.s0 : s.s1
@@ -372,7 +469,10 @@ function extendToWalls(segs: Seg[], maxGap: number, ink: Uint8Array, W: number, 
       if (best.d > face + s.t) {
         const g0 = end === 0 ? best.p.c + face : e
         const g1 = end === 0 ? e : best.p.c - face
-        s.open.push({ m: (g0 + g1) / 2, w: g1 - g0, kind: gapKind(s.h, s.c, g0, g1, s.t, ink, W, H) })
+        const kind = gapKind(s.h, s.c, g0, g1, s.t, ink, W, H)
+        // with swings in the drawing, an empty gap beside a corner is a passage, not a door
+        if (swingMode && kind === 'door' && !hasSwing(s.h, s.c, g0, g1, Math.max(s.t, best.p.t), thin, W, H)) continue
+        s.open.push({ m: (g0 + g1) / 2, w: g1 - g0, kind })
       }
       if (end === 0) s.s0 = best.p.c
       else s.s1 = best.p.c
