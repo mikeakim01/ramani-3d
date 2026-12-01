@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import type { Project, Room, RoomType } from './types'
-import { DEFAULTS, len } from './types'
+import { DEFAULTS, len, styleOf } from './types'
 import { buildRoof, footprint, type RoofStyle } from './roof'
 
 export interface BuildOptions {
@@ -161,32 +161,66 @@ export class Viewer {
       }
       const ops = [...w.openings].map((op) => ({ ...op, u0: Math.max(0, op.at * s - (op.w * s) / 2), u1: Math.min(L, op.at * s + (op.w * s) / 2) })).sort((a, b) => a.u0 - b.u0)
       let u = 0
+      // a leaf hinged at `hu` (wall-local), `wL` wide, opening toward `dir` (+1/-1 along the wall) and swung to `side`
+      const leaf = (hu: number, wL: number, dir: 1 | -1, side: 1 | -1, deg: number, head: number, out: THREE.BufferGeometry[], thick = 0.04) => {
+        const hinge = at(hu, side * (t / 2 - 0.02))
+        const g = new THREE.BoxGeometry(wL, head - 0.02, thick)
+        g.translate((dir * wL) / 2, (head - 0.02) / 2, 0)
+        g.applyMatrix4(new THREE.Matrix4().makeRotationY(-(th + dir * side * (deg * Math.PI) / 180)))
+        g.translate(hinge.x, 0.01, hinge.z)
+        out.push(g)
+      }
       for (const op of ops) {
         piece(u, op.u0, 0, H, true)
-        const head = Math.min(H - 0.05, DEFAULTS.head)
+        const style = styleOf(op, s)
+        const head = Math.min(H - 0.05, op.head ?? DEFAULTS.head)
         piece(op.u0, op.u1, head, H, false)
         const wdt = op.u1 - op.u0
+        const m = at((op.u0 + op.u1) / 2)
         if (op.kind === 'window') {
-          const sill = DEFAULTS.sill
+          const sill = Math.max(0, Math.min(head - 0.3, op.sill ?? DEFAULTS.sill))
           piece(op.u0, op.u1, 0, sill, true)
-          const m = at((op.u0 + op.u1) / 2)
-          glassG.push(box(wdt - 0.06, head - sill - 0.06, 0.02, m.x, (sill + head) / 2, m.z, -th))
+          const hh = head - sill
+          // frame: sill board, head, jambs
           frameG.push(box(wdt, 0.05, t + 0.04, m.x, sill + 0.025, m.z, -th))
           frameG.push(box(wdt, 0.04, t * 0.6, m.x, head - 0.02, m.z, -th))
-          for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, head - sill, t * 0.6, q.x, (sill + head) / 2, q.z, -th)) }
-          if (wdt > 1.3) frameG.push(box(0.035, head - sill, 0.05, m.x, (sill + head) / 2, m.z, -th))
+          for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, hh, t * 0.6, q.x, (sill + head) / 2, q.z, -th)) }
+          if (style === 'louvre') {
+            // glass blades, tilted open, every 10 cm
+            const n = Math.max(3, Math.floor((hh - 0.08) / 0.1))
+            for (let i = 0; i < n; i++) {
+              const y = sill + 0.06 + (i + 0.5) * ((hh - 0.12) / n)
+              const g = new THREE.BoxGeometry(wdt - 0.1, 0.095, 0.006)
+              g.applyMatrix4(new THREE.Matrix4().makeRotationX(0.5))
+              g.applyMatrix4(new THREE.Matrix4().makeRotationY(-th))
+              g.translate(m.x, y, m.z)
+              glassG.push(g)
+            }
+            for (const e of [op.u0 + 0.06, op.u1 - 0.06]) { const q = at(e); frameG.push(box(0.025, hh - 0.08, 0.06, q.x, (sill + head) / 2, q.z, -th)) }
+          } else if (style === 'sliding') {
+            // two panes on separate tracks, one slid partly open
+            const pw = wdt / 2 + 0.03
+            for (const [k, dv, du] of [[0, -0.025, -wdt / 4], [1, 0.025, wdt / 4 - wdt * 0.18]] as const) {
+              const q = at((op.u0 + op.u1) / 2 + du, dv)
+              glassG.push(box(pw - 0.06, hh - 0.08, 0.015, q.x, (sill + head) / 2, q.z, -th))
+              for (const e of [-pw / 2, pw / 2]) { const r = at((op.u0 + op.u1) / 2 + du + e, dv); frameG.push(box(0.035, hh - 0.06, 0.03, r.x, (sill + head) / 2, r.z, -th)) }
+              void k
+            }
+          } else {
+            glassG.push(box(wdt - 0.06, hh - 0.06, 0.02, m.x, (sill + head) / 2, m.z, -th))
+            if (style === 'casement') {
+              const panes = Math.max(1, Math.round(wdt / 0.6))
+              for (let i = 1; i < panes; i++) { const q = at(op.u0 + (wdt * i) / panes); frameG.push(box(0.035, hh, 0.05, q.x, (sill + head) / 2, q.z, -th)) }
+              if (hh > 1.1) frameG.push(box(wdt, 0.035, 0.05, m.x, head - 0.35, m.z, -th))
+            }
+          }
         } else if (o.entrance?.openingId === op.id) {
-          // main entrance: dark leaf, landing, canopy with a red light line
+          // main entrance: dark leaf (or leaves), landing, canopy with a red light line
           const outSign = o.entrance.out.x * -sn + o.entrance.out.y * c >= 0 ? 1 : -1
-          const m = at((op.u0 + op.u1) / 2)
-          const leafW = wdt - 0.05
-          const a = th - outSign * (70 * Math.PI) / 180
-          const hinge = at(op.u0 + 0.025, -outSign * (t / 2 - 0.02))
-          const g = new THREE.BoxGeometry(leafW, head - 0.02, 0.05)
-          g.translate(leafW / 2, (head - 0.02) / 2, 0)
-          g.applyMatrix4(new THREE.Matrix4().makeRotationY(-a))
-          g.translate(hinge.x, 0.01, hinge.z)
-          mainDoorG.push(g)
+          const inSide = (-outSign) as 1 | -1
+          if (style === 'double') { leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, inSide, 70, head, mainDoorG, 0.05); leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, inSide, 70, head, mainDoorG, 0.05) }
+          else if (style === 'sliding') { const q = at((op.u0 + op.u1) / 2 + wdt * 0.45, inSide * (t / 2 + 0.03)); mainDoorG.push(box(wdt, head - 0.02, 0.04, q.x, head / 2, q.z, -th)) }
+          else if (style !== 'opening') { const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025; leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, inSide, 70, head, mainDoorG, 0.05) }
           for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.05, head, t + 0.03, q.x, head / 2, q.z, -th)) }
           const land = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.65))
           entryG.push(box(wdt + 0.8, 0.12, 1.3, land.x, 0.06, land.z, -th))
@@ -202,17 +236,22 @@ export class Viewer {
           this.front.set(spot.x - m.x, 0, spot.z - m.z).normalize()
           const lab = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 1.6))
           entranceLabel = new THREE.Vector3(lab.x, 0.9, lab.z)
-        } else if (wdt <= 1.25) {
-          // door leaf, hinged at u0 and swung open 75°
-          const leafW = wdt - 0.05
-          const a = th + (75 * Math.PI) / 180
-          const hinge = at(op.u0 + 0.025, t / 2 - 0.02)
-          const g = new THREE.BoxGeometry(leafW, head - 0.02, 0.04)
-          g.translate(leafW / 2, (head - 0.02) / 2, 0)
-          g.applyMatrix4(new THREE.Matrix4().makeRotationY(-a))
-          g.translate(hinge.x, 0.01, hinge.z)
-          doorG.push(g)
-          for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, head, t + 0.02, q.x, head / 2, q.z, -th)) }
+        } else {
+          const side = (op.side ?? 1) as 1 | -1
+          if (style === 'single') {
+            const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025
+            leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, side, 75, head, doorG)
+          } else if (style === 'double') {
+            leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, side, 75, head, doorG)
+            leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, side, 75, head, doorG)
+          } else if (style === 'sliding') {
+            // leaf on the wall face, slid most of the way open
+            const q = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.6, side * (t / 2 + 0.03))
+            doorG.push(box(wdt, head - 0.02, 0.035, q.x, head / 2, q.z, -th))
+            const r = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.3, side * (t / 2 + 0.03))
+            frameG.push(box(wdt * 2, 0.04, 0.05, r.x, head + 0.02, r.z, -th))
+          }
+          if (style !== 'opening') for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, head, t + 0.02, q.x, head / 2, q.z, -th)) }
         }
         u = op.u1
       }

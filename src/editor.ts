@@ -1,7 +1,7 @@
-import type { Project, Pt, Room, Wall } from './types'
-import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, uid } from './types'
+import type { DoorStyle, Opening, Project, Pt, Room, Wall, WindowStyle } from './types'
+import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
 
-export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'scale' | 'label' | 'pan' | 'entrance'
+export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
 export type Sel =
   | { kind: 'wall'; id: string }
@@ -27,12 +27,20 @@ export class Editor {
   private img: HTMLImageElement
   private svg: SVGSVGElement
   private draft: SVGGElement
-  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'label'; id: string } = null
+  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } = null
   private scaleA: Pt | null = null
+  /** settings for new walls, doors and windows (set from the tool bar) */
+  opts: { wallT: number | null; doorStyle: DoorStyle; doorW: number; windowStyle: WindowStyle; windowW: number; sill: number; head: number } = {
+    wallT: null, doorStyle: 'single', doorW: DEFAULTS.door, windowStyle: 'casement', windowW: DEFAULTS.window, sill: DEFAULTS.sill, head: DEFAULTS.head,
+  }
+  /** the drawing's dark pixels, for the trace tool (built on first use) */
+  private ink: { m: Uint8Array; W: number; H: number } | null = null
   /** click-to-chain wall drawing: first and last point of the run */
   private chainStart: Pt | null = null
   private chainLast: Pt | null = null
   private pointers = new Map<number, { x: number; y: number }>()
+  /** last press, to spot double-clicks (the overlay is redrawn between clicks, so the browser misses them) */
+  private lastDown = { t: 0, x: 0, y: 0 }
   private pinch: { d: number; z: number; cx: number; cy: number } | null = null
   /** keep the drawing fitted to the pane until the user pans or zooms */
   private autoFit = true
@@ -160,8 +168,11 @@ export class Editor {
       parts.push(`<line class="wall${on}" data-wall="${w.id}" x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke-width="${Math.max(w.t, 3 * sw)}"/>`)
       for (const o of w.openings) {
         const a = pointAt(w, o.at - o.w / 2), b = pointAt(w, o.at + o.w / 2)
-        const oon = (this.sel?.kind === 'opening' && this.sel.id === o.id ? ' on' : '') + (this.candidates.has(o.id) ? ' cand' : '') + (this.entranceId === o.id ? ' entrance' : '')
+        const selOn = this.sel?.kind === 'opening' && this.sel.id === o.id
+        const oon = (selOn ? ' on' : '') + (this.candidates.has(o.id) ? ' cand' : '') + (this.entranceId === o.id ? ' entrance' : '')
+        parts.push(this.symbol(w, o, sw))
         parts.push(`<line class="op ${o.kind}${oon}" data-op="${o.id}" data-wall="${w.id}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(w.t + 2 * sw, 5 * sw)}"/>`)
+        if (selOn) for (const [q, end] of [[a, 'a'], [b, 'b']] as const) parts.push(`<circle class="handle op-handle" data-end="${end}" cx="${q.x}" cy="${q.y}" r="${6 * sw}" stroke-width="${2 * sw}"/>`)
       }
       if (on) for (const q of [w.a, w.b]) parts.push(`<circle class="handle" cx="${q.x}" cy="${q.y}" r="${7 * sw}" stroke-width="${2 * sw}"/>`)
     }
@@ -206,11 +217,29 @@ export class Editor {
         return
       }
       const q = this.toImg(e)
+      const now = performance.now()
+      const dbl = now - this.lastDown.t < 380 && Math.hypot(e.clientX - this.lastDown.x, e.clientY - this.lastDown.y) < 8
+      this.lastDown = { t: dbl ? 0 : now, x: e.clientX, y: e.clientY }
+      if (dbl && this.onDouble(q)) return
       if (e.button === 1 || this.tool === 'pan' || (e.button === 0 && e.altKey)) {
         this.drag = { type: 'pan', x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty }
         return
       }
       const target = e.target as Element
+      // resize handles of the selected opening work in every editing tool
+      const oh = target.closest('.op-handle') as SVGElement | null
+      if (oh && this.sel?.kind === 'opening' && ['select', 'door', 'window'].includes(this.tool)) {
+        const w = this.wall(this.sel.wallId)!
+        const o = w.openings.find((x) => x.id === (this.sel as { id: string }).id)!
+        const end = oh.dataset.end as 'a' | 'b'
+        this.drag = { type: 'resize', wallId: w.id, id: o.id, end, fixed: end === 'a' ? o.at + o.w / 2 : o.at - o.w / 2 }
+        return
+      }
+      // with the door or window tool, clicking an existing opening picks it up instead of adding another
+      if (this.tool === 'door' || this.tool === 'window') {
+        const op = target.closest('[data-op]') as SVGElement | null
+        if (op) { this.select({ kind: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }); this.drag = { type: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }; return }
+      }
       switch (this.tool) {
         case 'select': {
           const h = target.closest('.handle')
@@ -225,7 +254,12 @@ export class Editor {
           const op = target.closest('[data-op]') as SVGElement | null
           if (op) { this.select({ kind: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }); this.drag = { type: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }; return }
           const hit = this.hitWall(q)
-          if (hit) { this.select({ kind: 'wall', id: hit.w.id }); return }
+          if (hit) {
+            // select, and get ready to move the whole wall (walls joined to it stretch along)
+            this.select({ kind: 'wall', id: hit.w.id })
+            this.drag = { type: 'move', wallId: hit.w.id, q0: q, a: { ...hit.w.a }, b: { ...hit.w.b }, linked: this.joinedEnds(hit.w), moved: false }
+            return
+          }
           const room = target.closest('[data-room]') as SVGElement | null
           if (room) { this.select({ kind: 'room', id: room.dataset.room! }); return }
           this.select(null)
@@ -253,11 +287,21 @@ export class Editor {
         case 'room':
           this.drag = { type: 'room', a: this.snap(q).p }
           return
+        case 'trace': {
+          const w = this.traceAt(q)
+          if (!w) { this.onHint('No wall line found there. Click on the dark wall line itself.'); return }
+          this.p.walls.push(w)
+          this.onChange('commit')
+          this.select({ kind: 'wall', id: w.id })
+          return
+        }
         case 'door':
         case 'window': {
           const pl = this.placeOpening(q, this.tool)
           if (!pl || pl.blocked) return
-          const o = { id: uid('o'), kind: this.tool, at: pl.at, w: pl.w }
+          const o: Opening = this.tool === 'door'
+            ? { id: uid('o'), kind: 'door', at: pl.at, w: pl.w, style: this.opts.doorStyle, hinge: 'a', side: 1 }
+            : { id: uid('o'), kind: 'window', at: pl.at, w: pl.w, style: this.opts.windowStyle, sill: this.opts.sill, head: this.opts.head }
           pl.wall.openings.push(o)
           this.onChange('commit')
           this.select({ kind: 'opening', wallId: pl.wall.id, id: o.id })
@@ -312,7 +356,11 @@ export class Editor {
       if (!d) {
         // hover previews: where a wall would start or continue, where a door or window would go
         if (this.tool === 'wall' || this.tool === 'room') this.drawWallDraft(q, e.shiftKey)
-        else if (this.tool === 'door' || this.tool === 'window') this.drawOpeningGhost(q, this.tool)
+        else if (this.tool === 'door' || this.tool === 'window') {
+          const over = (e.target as Element).closest?.('[data-op], .op-handle')
+          if (over) this.draft.innerHTML = ''
+          else this.drawOpeningGhost(q, this.tool)
+        }
         return
       }
       if (d.type === 'pan') {
@@ -332,6 +380,38 @@ export class Editor {
         for (const o of w.openings) o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at))
         this.onChange('live')
         this.draft.innerHTML = this.guidesSvg(sn) + this.measureSvg(other, w[d.end])
+      } else if (d.type === 'resize') {
+        const w = this.wall(d.wallId)!
+        const o = w.openings.find((x) => x.id === d.id)!
+        const L = len(w)
+        const sNow = Math.max(0, Math.min(L, projectOnSeg(q, w.a, w.b).s))
+        const min = 0.3 / this.p.scale
+        let lo = Math.min(d.fixed, sNow), hi = Math.max(d.fixed, sNow)
+        if (hi - lo < min) { if (d.end === 'a') lo = hi - min; else hi = lo + min }
+        // don't run into neighbouring openings
+        for (const x of w.openings) {
+          if (x === o) continue
+          const x0 = x.at - x.w / 2, x1 = x.at + x.w / 2
+          if (x1 <= d.fixed && lo < x1) lo = x1
+          if (x0 >= d.fixed && hi > x0) hi = x0
+        }
+        o.at = (lo + hi) / 2
+        o.w = Math.max(min, hi - lo)
+        this.onChange('live')
+        this.draft.innerHTML = this.measureSvg(pointAt(w, lo), pointAt(w, hi))
+      } else if (d.type === 'move') {
+        const w = this.wall(d.wallId)!
+        // move straight across the wall only, so it stays in line
+        const L = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) || 1
+        const nx = -(d.b.y - d.a.y) / L, ny = (d.b.x - d.a.x) / L
+        const off = (q.x - d.q0.x) * nx + (q.y - d.q0.y) * ny
+        if (!d.moved && Math.abs(off) * this.z < 4) return
+        d.moved = true
+        w.a = { x: d.a.x + nx * off, y: d.a.y + ny * off }
+        w.b = { x: d.b.x + nx * off, y: d.b.y + ny * off }
+        for (const l of d.linked) l.w[l.end] = { x: l.p.x + nx * off, y: l.p.y + ny * off }
+        this.onChange('live')
+        this.draft.innerHTML = `<g class="measure-tag"><rect x="${(w.a.x + w.b.x) / 2 - 34 / this.z}" y="${(w.a.y + w.b.y) / 2 - 26 / this.z}" width="${68 / this.z}" height="${16 / this.z}" rx="${2 / this.z}"/><text x="${(w.a.x + w.b.x) / 2}" y="${(w.a.y + w.b.y) / 2 - 17 / this.z}" font-size="${12 / this.z}">${off >= 0 ? '+' : '−'}${Math.abs(off * this.p.scale).toFixed(2)} m</text></g>`
       } else if (d.type === 'opening') {
         const w = this.wall(d.wallId)!
         const o = w.openings.find((x) => x.id === d.id)!
@@ -366,9 +446,14 @@ export class Editor {
         const b = this.snap(this.toImg(e)).p
         this.draft.innerHTML = ''
         this.addRoom(d.a, b)
+      } else if (d.type === 'move') {
+        this.draft.innerHTML = ''
+        if (d.moved) this.onChange('commit')
+      } else if (d.type === 'resize') {
+        this.draft.innerHTML = ''
+        this.onChange('commit')
       } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') this.onChange('commit')
     }
-    el.addEventListener('dblclick', () => { if (this.chainLast) { this.chainStart = this.chainLast = null; this.draft.innerHTML = '' } })
     el.addEventListener('pointerleave', () => { if (!this.drag && !this.chainLast && !this.scaleA) this.draft.innerHTML = '' })
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', up)
@@ -506,7 +591,7 @@ export class Editor {
     const hit = this.hitWall(q, 14)
     if (!hit) return null
     const L = len(hit.w)
-    const width = Math.min(L - 4, (kind === 'door' ? DEFAULTS.door : DEFAULTS.window) / this.p.scale)
+    const width = Math.min(L - 4, (kind === 'door' ? this.opts.doorW : this.opts.windowW) / this.p.scale)
     if (width < 6) return null
     const gap = 0.05 / this.p.scale
     const busy = hit.w.openings.map((o) => [o.at - o.w / 2 - gap, o.at + o.w / 2 + gap] as const)
@@ -529,16 +614,209 @@ export class Editor {
     this.draft.innerHTML = `<line class="op ghost ${kind}${pl.blocked ? ' blocked' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(pl.wall.t + 4 / this.z, 7 / this.z)}"/>` + this.measureSvg(a, b)
   }
 
-  /** keep walls horizontal or vertical unless Shift is held */
+  /** walls run in 15° steps (so across, down and 45° are easy); Shift draws at any angle */
   private ortho(a: Pt, b: Pt, free: boolean): Pt {
     if (free) return b
-    return Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: b.x, y: a.y } : { x: a.x, y: b.y }
+    const L = Math.hypot(b.x - a.x, b.y - a.y)
+    if (L < 1e-6) return b
+    const step = Math.PI / 12
+    const ang = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step
+    const c = Math.cos(ang), sn = Math.sin(ang)
+    // project onto the snapped direction (keeps the end under the pointer as far as possible)
+    const d = (b.x - a.x) * c + (b.y - a.y) * sn
+    const out = { x: a.x + c * d, y: a.y + sn * d }
+    if (Math.abs(c) < 1e-9) out.x = a.x
+    if (Math.abs(sn) < 1e-9) out.y = a.y
+    return out
   }
 
   defaultT() {
+    if (this.opts.wallT) return this.opts.wallT / this.p.scale
     const ts = this.p.walls.map((w) => w.t).sort((a, b) => a - b)
     return ts.length ? ts[Math.floor(ts.length / 2)] : DEFAULTS.wallT / this.p.scale
   }
+
+  /** Plan symbol for an opening: door swing arcs, sliding track, or window panes. */
+  private symbol(w: Wall, o: Opening, sw: number) {
+    const L = len(w)
+    if (L < 1) return ''
+    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L
+    const nx = -uy, ny = ux
+    const P = (s: number, v: number) => `${w.a.x + ux * s + nx * v},${w.a.y + uy * s + ny * v}`
+    const st = styleOf(o, this.p.scale)
+    const s0 = o.at - o.w / 2, s1 = o.at + o.w / 2
+    const side = o.side ?? 1
+    const f = w.t / 2
+    if (o.kind === 'door') {
+      const arc = (hs: number, r: number, dir: 1 | -1) => {
+        const tip = P(hs, side * (f + r)), end = P(hs + dir * r, side * f)
+        const sweep = (dir * side > 0) ? 1 : 0
+        return `<path class="sym door-sym" d="M${P(hs, side * f)}L${tip}A${r},${r} 0 0 ${sweep} ${end}" stroke-width="${1.4 * sw}"/>`
+      }
+      if (st === 'single') return o.hinge === 'b' ? arc(s1, o.w, -1) : arc(s0, o.w, 1)
+      if (st === 'double') return arc(s0, o.w / 2, 1) + arc(s1, o.w / 2, -1)
+      if (st === 'sliding') {
+        const dir = o.hinge === 'b' ? -1 : 1
+        return `<path class="sym door-sym" d="M${P(s0 + dir * o.w * 0.5, side * (f + 3 * sw))}L${P(s1 + dir * o.w * 0.5, side * (f + 3 * sw))}" stroke-width="${2.5 * sw}"/>`
+      }
+      return `<path class="sym door-sym" d="M${P(s0, -f)}L${P(s0, f)}M${P(s1, -f)}L${P(s1, f)}" stroke-width="${1.2 * sw}" stroke-dasharray="${4 * sw} ${3 * sw}"/>`
+    }
+    // windows: panes / louvre blades across the wall
+    const lines: string[] = []
+    if (st === 'louvre') for (let k = 1; k < 6; k++) { const ss = s0 + (o.w * k) / 6; lines.push(`M${P(ss - 2 * sw, -f * 0.7)}L${P(ss + 2 * sw, f * 0.7)}`) }
+    else if (st === 'sliding') { lines.push(`M${P(s0, -f * 0.3)}L${P(o.at + o.w * 0.08, -f * 0.3)}`, `M${P(o.at - o.w * 0.08, f * 0.3)}L${P(s1, f * 0.3)}`) }
+    else lines.push(`M${P(s0, 0)}L${P(s1, 0)}`)
+    return `<path class="sym win-sym" d="${lines.join('')}" stroke-width="${1.3 * sw}"/>`
+  }
+
+  /** Other walls' ends that touch this wall, so they can follow when it moves. */
+  private joinedEnds(w: Wall) {
+    const out: { w: Wall; end: 'a' | 'b'; p: Pt }[] = []
+    for (const o of this.p.walls) {
+      if (o === w) continue
+      for (const end of ['a', 'b'] as const) {
+        const pr = projectOnSeg(o[end], w.a, w.b)
+        if (pr.d <= Math.max(w.t, o.t) * 0.75 + 1) out.push({ w: o, end, p: { ...o[end] } })
+      }
+    }
+    return out
+  }
+
+  /** Double-click: ends a wall run, or splits the wall under the pointer (Select tool). */
+  private onDouble(q: Pt) {
+    if (this.chainLast) { this.chainStart = this.chainLast = null; this.draft.innerHTML = ''; this.drag = null; return true }
+    if (this.tool !== 'select') return false
+    const hit = this.hitWall(q)
+    if (!hit) return false
+    this.drag = null
+    this.splitWall(hit.w, hit.s)
+    return true
+  }
+
+  /** Split a wall in two at distance `s` from its start (moved clear of any opening). */
+  splitWall(w: Wall, s: number) {
+    const L = len(w)
+    for (const o of w.openings) if (s > o.at - o.w / 2 && s < o.at + o.w / 2) s = s < o.at ? o.at - o.w / 2 - 1 : o.at + o.w / 2 + 1
+    if (s < 4 || s > L - 4) return
+    const mid = pointAt(w, s)
+    const w2: Wall = { id: uid('w'), a: { ...mid }, b: { ...w.b }, t: w.t, openings: w.openings.filter((o) => o.at > s).map((o) => ({ ...o, at: o.at - s })) }
+    w.openings = w.openings.filter((o) => o.at < s)
+    w.b = { ...mid }
+    this.p.walls.push(w2)
+    this.onChange('commit')
+    this.select({ kind: 'wall', id: w2.id })
+    this.onHint('Wall split in two. Drag either part, or delete one.')
+  }
+
+  /** Flip a door's swing side (or its hinge end). */
+  flipOpening(which: 'side' | 'hinge') {
+    if (this.sel?.kind !== 'opening') return false
+    const o = this.wall(this.sel.wallId)?.openings.find((x) => x.id === (this.sel as { id: string }).id)
+    if (!o || o.kind !== 'door') return false
+    if (which === 'side') o.side = (o.side ?? 1) === 1 ? -1 : 1
+    else o.hinge = o.hinge === 'b' ? 'a' : 'b'
+    this.onChange('commit')
+    return true
+  }
+
+  /**
+   * Trace: from a click on a drawn wall, find its run and thickness in the drawing and
+   * return a wall along its centre, with ends snapped onto existing walls.
+   */
+  private traceAt(q: Pt): Wall | null {
+    if (!this.ink) {
+      const W = this.p.imgW, H = this.p.imgH
+      const c = document.createElement('canvas')
+      c.width = W; c.height = H
+      const g = c.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(this.img, 0, 0, W, H)
+      const d = g.getImageData(0, 0, W, H).data
+      const m = new Uint8Array(W * H)
+      for (let i = 0; i < m.length; i++) m[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2] < 128 && d[i * 4 + 3] > 64 ? 1 : 0
+      this.ink = { m, W, H }
+    }
+    const { m, W, H } = this.ink
+    const ink = (x: number, y: number) => { const xi = Math.round(x), yi = Math.round(y); return xi >= 0 && yi >= 0 && xi < W && yi < H && m[yi * W + xi] === 1 }
+    // start on ink: nearest dark pixel within a few screen px
+    let sx = -1, sy = -1
+    const r0 = Math.max(2, Math.round(5 / this.z))
+    for (let r = 0; r <= r0 && sx < 0; r++) for (let dy = -r; dy <= r && sx < 0; dy++) for (let dx = -r; dx <= r; dx++) if (ink(q.x + dx, q.y + dy)) { sx = q.x + dx; sy = q.y + dy; break }
+    if (sx < 0) return null
+    const run = (x: number, y: number, ux: number, uy: number, max: number) => { let n = 0; while (n < max && ink(x + ux * (n + 1), y + uy * (n + 1))) n++; return n }
+    const span = (x: number, y: number, ux: number, uy: number, max = 4000) => { const a = run(x, y, -ux, -uy, max), b = run(x, y, ux, uy, max); return { a, b, n: a + b + 1 } }
+    const h = span(sx, sy, 1, 0), v = span(sx, sy, 0, 1)
+    const horiz = h.n >= v.n
+    const thick = horiz ? v : h
+    if (thick.n < 3 || Math.max(h.n, v.n) < thick.n * 2.5) return null
+    // centre line across the thickness
+    const c0 = horiz ? sy - thick.a + (thick.n - 1) / 2 : sx - thick.a + (thick.n - 1) / 2
+    const T = thick.n
+    // walk along the wall while it stays this thick; at a crossing wall, end in its middle;
+    // across a gap (door or window) keep going if the same wall carries on within 3 m
+    const maxGap = 3 / this.p.scale
+    const thickAt = (sv: number) => {
+      const x = horiz ? sv : c0, y = horiz ? c0 : sv
+      if (!ink(x, y)) return 0
+      return horiz ? span(x, y, 0, 1, T * 4).n : span(x, y, 1, 0, T * 4).n
+    }
+    const gaps: { g0: number; g1: number }[] = []
+    const along = (dir: 1 | -1) => {
+      let sv = horiz ? sx : sy, lastGood = sv, crossStart = -1
+      for (let i = 0; i < 8000; i++) {
+        const ns = sv + dir
+        const k = thickAt(ns)
+        if (k === 0 || k < T * 0.5) {
+          if (crossStart >= 0) break
+          // look ahead for the wall to carry on
+          let j = 1
+          while (j <= maxGap) { const kk = thickAt(ns + dir * j); if (kk >= T * 0.6 && kk <= T * 1.6 && thickAt(ns + dir * (j + 2)) >= T * 0.6) break; j++ }
+          if (j > maxGap || j * this.p.scale < 0.25) break
+          gaps.push(dir > 0 ? { g0: lastGood, g1: ns + j } : { g0: ns - j, g1: lastGood })
+          sv = ns + dir * j
+          lastGood = sv
+          continue
+        }
+        if (k > T * 1.8) { if (crossStart < 0) crossStart = ns } else {
+          if (crossStart >= 0) {
+            // past a crossing wall: carry on only if this wall really continues (a T or X junction)
+            let ok = true
+            for (let j = 1; j <= T * 2; j++) { const kk = thickAt(ns + dir * j); if (kk < T * 0.6 || kk > T * 1.6) { ok = false; break } }
+            if (!ok) break
+            crossStart = -1
+          }
+          lastGood = ns
+        }
+        sv = ns
+      }
+      return crossStart >= 0 ? (crossStart + sv) / 2 : lastGood
+    }
+    const s0 = along(-1), s1 = along(1)
+    if (Math.abs(s1 - s0) * this.p.scale < 0.2) return null
+    let a: Pt = horiz ? { x: s0, y: c0 } : { x: c0, y: s0 }
+    let b: Pt = horiz ? { x: s1, y: c0 } : { x: c0, y: s1 }
+    const sa = this.snap(a), sb = this.snap(b)
+    if (sa.kind === 'end' || sa.kind === 'wall') a = horiz ? { x: sa.p.x, y: c0 } : { x: c0, y: sa.p.y }
+    if (sb.kind === 'end' || sb.kind === 'wall') b = horiz ? { x: sb.p.x, y: c0 } : { x: c0, y: sb.p.y }
+    // gaps become openings: thin lines along the gap mean a window, otherwise a door
+    const start = horiz ? a.x : a.y
+    const openings: Opening[] = gaps.map(({ g0, g1 }): Opening => {
+      let hit = 0, n = 0
+      for (let sv = g0 + 1; sv < g1; sv++) {
+        n++
+        for (let o = -T / 2 + 1; o <= T / 2 - 1; o++) if (ink(horiz ? sv : c0 + o, horiz ? c0 + o : sv)) { hit++; break }
+      }
+      const win = n > 0 && hit / n > 0.6
+      const w = g1 - g0
+      return win
+        ? { id: uid('o'), kind: 'window', at: (g0 + g1) / 2 - start, w, style: 'casement', sill: DEFAULTS.sill, head: DEFAULTS.head }
+        : { id: uid('o'), kind: 'door', at: (g0 + g1) / 2 - start, w, style: w * this.p.scale > 1.25 ? 'double' : 'single', hinge: 'a', side: 1 }
+    }).filter((o) => o.at - o.w / 2 >= 0 && o.at + o.w / 2 <= Math.abs((horiz ? b.x : b.y) - start))
+    if (s0 > s1) return null
+    return { id: uid('w'), a, b, t: T, openings }
+  }
+
+  /** short message for the status line */
+  onHint: (text: string) => void = () => {}
 
   private drawScale(a: Pt, b: Pt) {
     const sw = 1 / this.z

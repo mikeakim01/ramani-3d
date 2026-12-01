@@ -14,7 +14,21 @@ Upload a PDF, PNG or JPG floor plan. Ramani 3D reads it on your device and revea
 4. **Reveal.** A build screen runs for at least 20 seconds, then opens onto the 3D model.
    - **Viewing:** orbit or walk through, with roof styles (none, flat, gable, hip, shed) and furniture laid out around doors and windows.
    - **Saving:** snapshot (PNG), GLB export and project file (JSON).
-   - **Fixing:** **Edit plan** opens the step-by-step checks. The drawing tools snap to wall ends, to points along walls and to line-ups, with guides and live lengths. You can drag or click point to point to draw walls, use the Room tool (R) to draw rectangles, see a preview while placing doors and windows, and type exact wall lengths.
+   - **Fixing:** **Edit plan** opens the step-by-step checks, with these drawing tools:
+     - **Walls:**
+       - **Drawing:** drag, or click point to point. Walls snap to 15° steps (Shift for any angle) and to wall ends, points along walls and line-ups, with guides and live lengths.
+       - **Thickness:** presets of 23, 15 and 11.5 cm.
+       - **Trace (T):** click a drawn wall to add it at its drawn length and thickness, with its doors and windows.
+       - **Room (R):** drag a rectangle to add a room.
+       - **Editing:** drag a wall to move it (joined walls follow); double-click a wall to split it; type an exact length.
+     - **Doors:**
+       - **Types:** single, double, sliding or plain opening.
+       - **Swing:** the swing is drawn on the plan; X flips the swing and Shift+X flips the hinge.
+       - **Size:** width presets, drag the ends to resize, and set the head height.
+     - **Windows:**
+       - **Types:** casement, sliding, fixed or louvre.
+       - **Size:** width presets, sill and head heights, and drag the ends to resize.
+     - **3D:** every type is built to match in the 3D model.
 
 Claude plan reading is switched off for now (`CLAUDE_ENABLED` in `src/config.ts`). The server code in `/api` is kept for when it's switched back on.
 

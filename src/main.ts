@@ -8,6 +8,7 @@ import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
 import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
 import { runPipeline } from './pipeline'
 import { ROOF_STYLES, type RoofStyle } from './roof'
+import { DOOR_STYLES, DOOR_WIDTHS, WALL_THICKNESS, WINDOW_STYLES, WINDOW_WIDTHS, styleOf, type DoorStyle, type WindowStyle } from './types'
 import type { TextBox } from './ocr'
 import { Loader } from './loader'
 import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, type Room, type RoomType } from './types'
@@ -48,7 +49,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   const STEPS: Record<number, StepDef> = {
     2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
-    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'room', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'pan'] },
     5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'pan'] },
     6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
@@ -56,6 +57,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
     select: { label: 'Select', key: 'V', icon: 'M5 3l14 8-6 1.6L10 19z' },
     wall: { label: 'Draw wall · drag, or click point to point', key: 'W', icon: 'M4 20 20 4' },
+    trace: { label: 'Trace wall · click a wall on the drawing', key: 'T', icon: 'M4 18h16M4 6h16M7 18V6m10 12V6' },
     room: { label: 'Draw room · drag a rectangle', key: 'R', icon: 'M4 5h16v14H4z' },
     door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
@@ -134,9 +136,12 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     }
   }
   const HINT: Partial<Record<Tool, string>> = {
-    wall: 'Drag to draw a wall. It stays straight across or down unless you hold Shift; ends snap to other walls.',
-    door: 'Click a wall to put a door there, then drag it along the wall.',
-    window: 'Click a wall to put a window there, then drag it along the wall.',
+    wall: 'Drag, or click point to point. Walls snap to 15° steps (Shift: any angle) and to other walls. Double-click or Esc to finish a run.',
+    trace: 'Click on a wall line in the drawing: the wall is added at its drawn length and thickness.',
+    room: 'Drag a rectangle to add a room: four walls and a name tag.',
+    door: 'Pick a type and width above, then click a wall. Drag the ends to resize; X flips the swing, Shift+X the hinge.',
+    window: 'Pick a type, width and sill height above, then click a wall. Drag the ends to resize.',
+    select: 'Click to select. Drag a wall to move it (joined walls follow); double-click a wall to split it.',
     label: 'Click inside a space to name it.',
     scale: 'Click both ends of a dimension you know, then type its length.',
     pan: 'Drag to move the drawing. Scroll or pinch to zoom.',
@@ -144,7 +149,42 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   function selectTool(t: Tool, quiet = false) {
     editor.setTool(t)
     for (const b of document.querySelectorAll<HTMLButtonElement>('#floattools button')) b.classList.toggle('on', b.dataset.tool === t)
+    renderToolOpts(t)
     if (!quiet && HINT[t]) status(HINT[t]!)
+  }
+
+  /** Second bar under the tools: settings for what the current tool makes. */
+  function renderToolOpts(t: Tool) {
+    const bar = $('toolopts')
+    bar.replaceChildren()
+    const o = editor.opts
+    const chips = <T extends string | number | null>(label: string, items: { v: T; label: string }[], cur: T, set: (v: T) => void) => {
+      const g = el('div', 'opt-group')
+      g.append(el('span', 'opt-label', label))
+      for (const it of items) {
+        const b = el('button', it.v === cur ? 'on' : '', it.label) as HTMLButtonElement
+        b.type = 'button'
+        b.onclick = () => { set(it.v); renderToolOpts(t) }
+        g.append(b)
+      }
+      bar.append(g)
+    }
+    if (t === 'wall' || t === 'room') {
+      chips<number | null>('Thickness', [{ v: null, label: 'Like the plan' }, ...WALL_THICKNESS.map((w) => ({ v: w.m, label: w.label }))], o.wallT, (v) => { o.wallT = v })
+    } else if (t === 'door') {
+      chips('Type', DOOR_STYLES.map((d) => ({ v: d.id, label: d.label })), o.doorStyle, (v) => {
+        o.doorStyle = v as DoorStyle
+        if (v === 'double' && o.doorW < 1.2) o.doorW = 1.5
+        if (v === 'sliding' && o.doorW < 1.2) o.doorW = 1.8
+        if (v === 'single' && o.doorW > 1.0) o.doorW = 0.9
+      })
+      chips('Width', DOOR_WIDTHS.map((w) => ({ v: w, label: `${w} m` })), o.doorW, (v) => { o.doorW = v })
+    } else if (t === 'window') {
+      chips('Type', WINDOW_STYLES.map((d) => ({ v: d.id, label: d.label })), o.windowStyle, (v) => { o.windowStyle = v as WindowStyle })
+      chips('Width', WINDOW_WIDTHS.map((w) => ({ v: w, label: `${w} m` })), o.windowW, (v) => { o.windowW = v })
+      chips('Sill', [0.3, 0.6, 0.9, 1.2, 1.5].map((m) => ({ v: m, label: `${m} m` })), o.sill, (v) => { o.sill = v })
+    }
+    bar.hidden = !bar.childElementCount
   }
 
   // ------------------------------------------------------------------ status
@@ -202,6 +242,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (step === 8) buildModel(false)
   }
   let liveT = 0
+  editor.onHint = (t) => status(t)
   editor.onChange = (k) => {
     if (k === 'commit') return commit()
     editor.render()
@@ -640,7 +681,17 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
         for (const o of w.openings) o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at))
         commit()
       }
-      box.append(title('Selected wall'), field('Length (m)', numInput(len(w) * sc, 0.05, setLen)), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), del('Delete wall', deleteSel))
+      const presets = el('div', 'presets')
+      for (const p of WALL_THICKNESS) {
+        const b = el('button', Math.abs(w.t * sc - p.m) < 0.005 ? 'on' : '', `${Math.round(p.m * 1000) / 10} cm`) as HTMLButtonElement
+        b.type = 'button'
+        b.onclick = () => { w.t = p.m / sc; commit() }
+        presets.append(b)
+      }
+      const split = el('button', 'btn-line sm', 'Split in half') as HTMLButtonElement
+      split.type = 'button'
+      split.onclick = () => editor.splitWall(w, len(w) / 2)
+      box.append(title('Selected wall'), field('Length (m)', numInput(len(w) * sc, 0.05, setLen)), field('Thickness (m)', numInput(w.t * sc, 0.01, (n) => { w.t = n / sc; commit() })), presets, split, del('Delete wall', deleteSel))
     } else if (s.kind === 'opening') {
       const w = project.walls.find((x) => x.id === s.wallId)
       const o = w?.openings.find((x) => x.id === s.id)
@@ -649,12 +700,36 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       for (const v of ['door', 'window']) { const op = document.createElement('option'); op.value = v; op.textContent = v === 'door' ? 'Door' : 'Window'; k.append(op) }
       k.value = o.kind
       k.onchange = () => { o.kind = k.value as 'door' | 'window'; commit() }
-      box.append(
-        title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'),
-        field('Type', k),
-        field('Width (m)', numInput(o.w * sc, 0.05, (n) => { o.w = Math.min(len(w), n / sc); o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at)); commit() })),
-        del(`Delete ${o.kind}`, deleteSel),
-      )
+      const setW = (n: number) => { o.w = Math.min(len(w) - 2, n / sc); o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, o.at)); commit() }
+      const st = document.createElement('select')
+      for (const d of o.kind === 'door' ? DOOR_STYLES : WINDOW_STYLES) st.append(new Option(d.label, d.id))
+      st.value = styleOf(o, sc)
+      st.onchange = () => { o.style = st.value as DoorStyle | WindowStyle; commit() }
+      const widths = el('div', 'presets')
+      for (const m of o.kind === 'door' ? DOOR_WIDTHS : WINDOW_WIDTHS) {
+        const b = el('button', Math.abs(o.w * sc - m) < 0.02 ? 'on' : '', `${m}`) as HTMLButtonElement
+        b.type = 'button'
+        b.onclick = () => setW(m)
+        widths.append(b)
+      }
+      box.append(title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'), field('Kind', k), field('Type', st), field('Width (m)', numInput(o.w * sc, 0.05, setW)), widths)
+      if (o.kind === 'door') {
+        const row = el('div', 'row2')
+        const fs = el('button', 'btn-line sm', 'Flip swing (X)') as HTMLButtonElement
+        fs.type = 'button'
+        fs.onclick = () => editor.flipOpening('side')
+        const fh = el('button', 'btn-line sm', 'Flip hinge (⇧X)') as HTMLButtonElement
+        fh.type = 'button'
+        fh.onclick = () => editor.flipOpening('hinge')
+        row.append(fs, fh)
+        box.append(field('Height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max(1.8, Math.min(project.wallHeight - 0.05, n)); commit() })), row)
+      } else {
+        box.append(
+          field('Sill height (m)', numInput(o.sill ?? DEFAULTS.sill, 0.05, (n) => { o.sill = Math.max(0, Math.min((o.head ?? DEFAULTS.head) - 0.3, n)); commit() })),
+          field('Head height (m)', numInput(o.head ?? DEFAULTS.head, 0.05, (n) => { o.head = Math.max((o.sill ?? DEFAULTS.sill) + 0.3, Math.min(project.wallHeight - 0.05, n)); commit() })),
+        )
+      }
+      box.append(del(`Delete ${o.kind}`, deleteSel))
     } else if (s.kind === 'label' && step !== 6) {
       const l = project.labels.find((x) => x.id === s.id)
       if (!l) return
@@ -821,6 +896,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (e.key === 'Delete' || e.key === 'Backspace') { if (editor.sel) { e.preventDefault(); deleteSel() } return }
     if (e.key === 'Escape') { if (editor.cancelDraft()) return; selectTool(STEPS[step].tools[0] ?? 'select'); editor.select(null); return }
     if (e.key.toLowerCase() === 'f') { editor.fit(); editor.render(); return }
+    if (e.key.toLowerCase() === 'x' && editor.flipOpening(e.shiftKey ? 'hinge' : 'side')) { renderInspector(); return }
     const t = (Object.keys(TOOL) as Tool[]).find((k) => TOOL[k].key.toLowerCase() === e.key.toLowerCase())
     if (t && STEPS[step].tools.includes(t)) selectTool(t)
   })

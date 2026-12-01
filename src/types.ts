@@ -3,6 +3,9 @@
 export interface Pt { x: number; y: number }
 
 export type OpeningKind = 'door' | 'window'
+export type DoorStyle = 'single' | 'double' | 'sliding' | 'opening'
+export type WindowStyle = 'casement' | 'sliding' | 'fixed' | 'louvre'
+
 export interface Opening {
   id: string
   kind: OpeningKind
@@ -10,6 +13,37 @@ export interface Opening {
   at: number
   /** opening width, px */
   w: number
+  /** door or window type (older projects: none → by width) */
+  style?: DoorStyle | WindowStyle
+  /** doors: which end the hinge is at, and which side of the wall it swings to (+1: left of a→b) */
+  hinge?: 'a' | 'b'
+  side?: 1 | -1
+  /** windows: sill and head height, m (doors use head only) */
+  sill?: number
+  head?: number
+}
+
+export const DOOR_STYLES: { id: DoorStyle; label: string }[] = [
+  { id: 'single', label: 'Single swing' },
+  { id: 'double', label: 'Double swing' },
+  { id: 'sliding', label: 'Sliding' },
+  { id: 'opening', label: 'Open (no door)' },
+]
+export const WINDOW_STYLES: { id: WindowStyle; label: string }[] = [
+  { id: 'casement', label: 'Casement' },
+  { id: 'sliding', label: 'Sliding' },
+  { id: 'fixed', label: 'Fixed' },
+  { id: 'louvre', label: 'Louvre' },
+]
+export const DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2, 1.5, 1.8, 2.4]
+export const WINDOW_WIDTHS = [0.6, 0.9, 1.2, 1.5, 1.8, 2.4]
+export const WALL_THICKNESS = [{ m: 0.23, label: '23 cm · external' }, { m: 0.15, label: '15 cm' }, { m: 0.115, label: '11.5 cm · internal' }]
+
+/** The style an opening is drawn and built with (defaults for older projects). */
+export function styleOf(o: Opening, scale: number): DoorStyle | WindowStyle {
+  if (o.style) return o.style
+  if (o.kind === 'window') return 'casement'
+  return o.w * scale > 1.25 ? 'double' : 'single'
 }
 
 export interface Wall {

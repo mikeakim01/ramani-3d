@@ -18,7 +18,8 @@ let workerPromise: Promise<TWorker> | null = null
 
 function getWorker(onProgress?: (p: number) => void) {
   if (workerPromise) return workerPromise
-  const base = new URL('/ocr/', location.href).href
+  // relative to the page, so it works at a site root (Vercel) and inside the claude.ai preview
+  const base = new URL('ocr/', location.href).href
   workerPromise = import('tesseract.js').then(async (T) => {
     const w = await T.createWorker('eng', T.OEM.LSTM_ONLY, {
       workerPath: `${base}worker.min.js`,
