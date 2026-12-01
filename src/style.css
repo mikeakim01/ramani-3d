@@ -60,7 +60,7 @@ kbd { font: 700 12px var(--font); padding: 1px 6px; border: 1px solid var(--line
 .stepper li.locked button { cursor: default; opacity: 0.55 }
 
 /* ---------- step 1: start ---------- */
-.start { min-height: calc(100dvh - 60px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 64px); align-items: center; padding: clamp(24px, 5vw, 72px) max(5vw, 18px) }
+.start { min-height: calc(100dvh - 60px - 58px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 64px); align-items: center; padding: clamp(24px, 5vw, 72px) max(5vw, 18px) }
 .lead-num { margin: 0 0 14px; font: italic 900 15px var(--font); color: var(--rosso); letter-spacing: 0.04em }
 .lead-num span { color: var(--mute); font-style: normal; font-weight: 600; margin-left: 6px }
 .start h1 { font-size: clamp(38px, 5.2vw, 64px); line-height: 1.02; font-weight: 300; letter-spacing: -0.01em }
@@ -389,4 +389,20 @@ td:last-child { text-align: right; padding-left: 12px }
   .st-banner .btn-red { grid-column: 1 / -1 }
   .st-list li { grid-template-columns: 10px 1fr auto; padding: 12px 14px }
   .st-ms { display: none }
+}
+
+/* ---------- footer (start screen) ---------- */
+.appfoot { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 10px max(5vw, 18px); border-top: 1px solid var(--line); background: light-dark(#ffffff, #000) }
+.appfoot p { margin: 0; color: var(--mute); font-size: 13.5px }
+.foot-links { display: flex; gap: 8px; flex-wrap: wrap }
+.foot-btn { display: inline-flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 14px; border: 1.5px solid var(--line); background: transparent; color: var(--ink); font: 700 12.5px var(--font); letter-spacing: .08em; text-transform: uppercase; text-decoration: none; cursor: pointer }
+.foot-btn:hover { border-color: var(--ink) }
+.sdot { width: 9px; height: 9px; border-radius: 50%; background: var(--mute); flex: none }
+.sdot[data-state='ok'] { background: #1db954; box-shadow: 0 0 0 4px rgb(29 185 84 / .18) }
+.sdot[data-state='warn'] { background: var(--giallo); box-shadow: 0 0 0 4px rgb(255 214 10 / .2) }
+.sdot[data-state='fail'] { background: var(--rosso); box-shadow: 0 0 0 4px rgb(212 0 0 / .2) }
+.sdot[data-state='run'] { animation: ldPulse .8s ease-in-out infinite alternate }
+@media (max-width: 860px) {
+  .start { min-height: 0 }
+  .appfoot { flex-direction: column; align-items: flex-start }
 }

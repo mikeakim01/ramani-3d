@@ -71,6 +71,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     step = n
     reached = Math.max(reached, n)
     $('start').hidden = n !== 1
+    $('appfoot').hidden = n !== 1
     $('desk').hidden = n < 2 || n > 7
     $('studio').hidden = n !== 8
     for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
@@ -805,6 +806,31 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     const t = (Object.keys(TOOL) as Tool[]).find((k) => TOOL[k].key.toLowerCase() === e.key.toLowerCase())
     if (t && STEPS[step].tools.includes(t)) selectTool(t)
   })
+
+  // ------------------------------------------------------------------ footer: help + live status
+  $('footHelp').onclick = () => $('help').click()
+  {
+    const link = $('footStatus') as HTMLAnchorElement
+    const dot = link.querySelector<HTMLElement>('.sdot')!
+    const hosted = /^https?:$/.test(location.protocol) && !(window as unknown as { claude?: unknown }).claude
+    if (!hosted) link.hidden = true // no status page inside the claude.ai preview
+    else {
+      const check = async () => {
+        let state: 'ok' | 'warn' | 'fail' = 'fail', text = 'Service problem — open the status page'
+        try {
+          const r = await fetch('/api/health', { cache: 'no-store' })
+          const j = r.ok ? await r.json() : null
+          if (j?.ok && j.ai) { state = 'ok'; text = 'All systems operational' }
+          else if (j?.ok) { state = 'warn'; text = 'Running without Claude reading' }
+        } catch { /* offline or down */ }
+        dot.dataset.state = state
+        link.title = text
+        link.setAttribute('aria-label', `System status: ${text}`)
+      }
+      void check()
+      setInterval(() => { if (step === 1 && document.visibilityState === 'visible') void check() }, 120_000)
+    }
+  }
 
   // ------------------------------------------------------------------ Claude availability
   aiMode().then((m) => {

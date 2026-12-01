@@ -45,8 +45,8 @@
     <div class="start-copy">
       <p class="lead-num">01 <span>Upload</span></p>
       <h1>From floor plan<br />to <em>3D model.</em></h1>
-      <p class="lede">Upload a drawing. Ramani 3D reads it first, then asks you to confirm the scale, walls, doors and windows, rooms and the entrance before it builds the model.</p>
-      <label class="opt" id="aiOpt" hidden><input type="checkbox" id="useAi" checked /><span>Let Claude read room names and dimensions while it analyses</span></label>
+      <p class="lede">Upload a drawing. Ramani 3D reads it, checks the reading against your plan, and builds the 3D model. Anything it got wrong, you can fix afterwards with Edit plan.</p>
+      <label class="opt" id="aiOpt" hidden><input type="checkbox" id="useAi" checked /><span>Let Claude read the plan and check its reading (up to 3 passes)</span></label>
       <div class="start-alt">
         <button class="btn-line" id="demo" type="button">Try the demo house</button>
         <button class="btn-line" id="resume" type="button" hidden>Continue your last plan</button>
@@ -123,6 +123,16 @@
     <p class="hud-status" id="hudStatus" role="status" aria-live="polite"></p>
   </section>
 </main>
+
+<footer class="appfoot" id="appfoot">
+  <p>© 2026 Ramani 3D · Floor plan to 3D model</p>
+  <nav class="foot-links" aria-label="Footer">
+    <button class="foot-btn" id="footHelp" type="button">Help &amp; formats</button>
+    <a class="foot-btn foot-status" id="footStatus" href="/status" target="_blank" rel="noopener" title="Checking service status…">
+      <span class="sdot" data-state="run" aria-hidden="true"></span><span id="footStatusText">System status</span>
+    </a>
+  </nav>
+</footer>
 
 <div class="modal" id="helpDlg" hidden>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
