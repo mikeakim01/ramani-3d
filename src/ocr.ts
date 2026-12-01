@@ -21,11 +21,12 @@ function getWorker(onProgress?: (p: number) => void) {
   // relative to the page, so it works at a site root (Vercel) and inside the claude.ai preview
   const base = new URL('ocr/', location.href).href
   workerPromise = import('tesseract.js').then(async (T) => {
+    // ocr/worker.js answers the request for eng.traineddata from base64 text (served by every host)
     const w = await T.createWorker('eng', T.OEM.LSTM_ONLY, {
-      workerPath: `${base}worker.min.js`,
+      workerPath: `${base}worker.js`,
       corePath: base,
-      langPath: base,
-      gzip: true,
+      langPath: base.replace(/\/$/, ''),
+      gzip: false,
       workerBlobURL: false,
       logger: (m: { status: string; progress: number }) => {
         if (m.status === 'recognizing text') onProgress?.(m.progress)
@@ -39,8 +40,15 @@ function getWorker(onProgress?: (p: number) => void) {
   return workerPromise
 }
 
-/** Lines of text with their boxes, in the image's own pixels. */
-export async function readText(src: HTMLCanvasElement | HTMLImageElement, onProgress?: (p: number) => void): Promise<TextBox[]> {
+/** Lines of text with their boxes, in the image's own pixels. Gives up after `timeoutMs`. */
+export function readText(src: HTMLCanvasElement | HTMLImageElement, onProgress?: (p: number) => void, timeoutMs = 90_000): Promise<TextBox[]> {
+  return Promise.race([
+    readTextInner(src, onProgress),
+    new Promise<never>((_, rej) => setTimeout(() => { workerPromise = null; rej(new Error('Text recognition took too long')) }, timeoutMs)),
+  ])
+}
+
+async function readTextInner(src: HTMLCanvasElement | HTMLImageElement, onProgress?: (p: number) => void): Promise<TextBox[]> {
   const sw = 'naturalWidth' in src ? src.naturalWidth : src.width
   const sh = 'naturalHeight' in src ? src.naturalHeight : src.height
   // small images read badly: work at 2000–3000 px on the long side
