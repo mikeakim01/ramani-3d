@@ -5,7 +5,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/read-plan.ts": { "maxDuration": 60, "memory": 1024 }
+    "api/read-plan.ts": { "maxDuration": 120, "memory": 1024 }
   },
   "headers": [
     {

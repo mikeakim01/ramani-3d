@@ -61,7 +61,7 @@ async function renderPdf(file: File, page: number) {
   return { dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height, pages }
 }
 
-export async function dataUrlToBlob(url: string, maxSide = 1600): Promise<Blob> {
+export async function dataUrlToBlob(url: string, maxSide = 1600, type: 'image/png' | 'image/jpeg' = 'image/png'): Promise<Blob> {
   const img = await loadImage(url)
   const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight))
   const c = document.createElement('canvas')
@@ -71,7 +71,7 @@ export async function dataUrlToBlob(url: string, maxSide = 1600): Promise<Blob> 
   g.fillStyle = '#fff'
   g.fillRect(0, 0, c.width, c.height)
   g.drawImage(img, 0, 0, c.width, c.height)
-  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/png'))
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), type, 0.88))
 }
 
 type Downloads = { save: (r: { filename: string; data: Blob | string | ArrayBuffer | Uint8Array }) => Promise<unknown> }

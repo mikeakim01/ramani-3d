@@ -2,18 +2,20 @@
 
 Turn a floor plan into a 3D model you can walk through.
 
-Upload a PDF, PNG or JPG floor plan. Ramani 3D reads the drawing first, then asks you to confirm each part before it builds anything:
+Upload a PDF, PNG or JPG floor plan. Ramani 3D reads it, checks its own reading against your drawing, and reveals the finished 3D model:
 
-1. **Upload**: the plan file, the demo house, or a saved project.
-2. **Analyse**: detects the walls, openings and rooms in your browser.
-3. **Scale**: confirm or measure a known dimension.
-4. **Walls**: check, draw, move or delete walls.
-5. **Doors & windows**: confirm each opening.
-6. **Rooms**: name each room and set its type.
-7. **Entrance**: choose the main door.
-8. **3D model**: full-screen view with orbit and walk-through modes, snapshot (PNG), GLB export and project save (JSON).
+1. **Pixel reading.** The in-browser wall finder reads walls, doors and windows straight from the drawing's ink.
+2. **Claude reads the plan.** On the server, Claude turns the image into a structured plan: walls with their doors and windows, room names, a dimension for the scale, and the main entrance.
+3. **Checks 2 and 3: compare and correct.** The best reading so far is drawn over the plan, with the wall ink it missed in yellow and walls with nothing under them in magenta. Claude looks at that picture and returns a corrected plan. These checks are skipped once a reading matches 93% or better.
+4. **Best reading wins.** Every reading is scored against the drawing, and the highest score is used to build the model.
+   - Ink coverage, both ways, counts for 45% of the score.
+   - Whether each named room is closed, with one room per name, counts for 30%.
+   - Whether walls join other walls instead of floating loose counts for 25%.
+5. **Reveal.** A full-screen build screen runs for at least 20 seconds, then opens onto the 3D model.
+   - The model has orbit and walk-through modes, snapshot (PNG), GLB export and project save (JSON).
+   - **Edit plan** opens the step-by-step checks for scale, walls, doors and windows, rooms and the entrance.
 
-Plan analysis runs entirely in the browser. Claude reading (room names, dimensions, rough walls) is optional and runs only if the server has an Anthropic API key.
+Without an Anthropic API key, only the pixel reading runs, and the rest works the same.
 
 ## Stack
 
@@ -39,13 +41,13 @@ The `/api` routes only run on Vercel. For local testing, run `vercel dev`.
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | for Claude reading | – | Anthropic API key |
-| `ANTHROPIC_MODEL` | no | `claude-sonnet-5-5` | Model used to read plans |
-| `RATE_LIMIT_PER_10MIN` | no | `12` | Requests per IP per 10 min (per instance) |
+| `ANTHROPIC_MODEL` | no | `claude-sonnet-5-5` | Model used to read and check plans |
+| `RATE_LIMIT_PER_10MIN` | no | `12` | Requests per IP per 10 min, per instance. One plan uses up to 3. |
 | `ALLOWED_ORIGINS` | no | – | Extra origins allowed to call the API, comma-separated |
 
 3. Redeploy after you change environment variables.
 
-Without a key the app works fully, but the Claude option is hidden and you name the rooms yourself in step 6.
+Without a key the app still works, but the Claude option is hidden and only the pixel reading runs.
 
 ## Production safeguards
 
@@ -67,4 +69,4 @@ Without a key the app works fully, but the Claude option is hidden and you name 
 
 ## Privacy
 
-Plans are processed in the browser and are not uploaded or stored. When Claude reading is turned on and checked, one downscaled image of the plan is sent to Anthropic through `/api/read-plan` for that request only.
+Plans are processed in the browser and are not uploaded or stored. When Claude reading is turned on and checked, a downscaled copy of the plan is sent to Anthropic through `/api/read-plan` up to 3 times, along with overlay pictures of the readings for the checks. Nothing is stored.

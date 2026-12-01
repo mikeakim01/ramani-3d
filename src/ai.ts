@@ -78,6 +78,77 @@ async function readViaServer(image: Blob, w: number, h: number, wantWalls: boole
   return j as Partial<AiRead>
 }
 
+// ---------------------------------------------------------------- full-plan reading with self-checks (server)
+
+export interface SpecOpening { kind: 'door' | 'window'; t: number; w: number }
+export interface SpecWall { x1: number; y1: number; x2: number; y2: number; openings: SpecOpening[] }
+export interface PlanSpec {
+  walls: SpecWall[]
+  rooms: AiRead['rooms']
+  dimension: AiRead['dimension']
+  entrance: { wall: number; opening: number } | null
+  notes: string
+}
+
+async function post(body: Record<string, unknown>, signal: AbortSignal) {
+  let r: Response
+  try {
+    r = await fetch('/api/read-plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal })
+  } catch (e) {
+    throw { code: (e as Error)?.name === 'AbortError' ? 'cancelled' : 'network' }
+  }
+  const j = await r.json().catch(() => null)
+  if (!r.ok) throw { code: j?.error ?? 'server' }
+  return j
+}
+
+export async function serverReadPlan(image: Blob, w: number, h: number, signal: AbortSignal): Promise<PlanSpec> {
+  const data = await blobToBase64(image)
+  if (data.length > 4_000_000) throw { code: 'too_large' }
+  return normaliseSpec(await post({ mode: 'read', image: data, mediaType: image.type || 'image/png', w, h }, signal))
+}
+
+export async function serverRefinePlan(
+  image: Blob, overlay: Blob, w: number, h: number, current: PlanSpec,
+  metrics: { recall: number; precision: number; enclosed: number }, attempt: number, signal: AbortSignal,
+): Promise<PlanSpec> {
+  const [a, b] = await Promise.all([blobToBase64(image), blobToBase64(overlay)])
+  if (a.length + b.length > 4_100_000) throw { code: 'too_large' }
+  const r3 = (v: number) => Math.round(v * 1000) / 1000
+  const compact = {
+    walls: current.walls.map((q) => ({ x1: r3(q.x1), y1: r3(q.y1), x2: r3(q.x2), y2: r3(q.y2), openings: q.openings.map((o) => ({ kind: o.kind, t: r3(o.t), w: r3(o.w) })) })),
+    rooms: current.rooms.map((r) => ({ name: r.name, type: r.type, x: r3(r.x), y: r3(r.y) })),
+    dimension: current.dimension,
+    entrance: current.entrance,
+  }
+  return normaliseSpec(await post({
+    mode: 'refine', image: a, mediaType: image.type || 'image/png', overlay: b, overlayType: overlay.type || 'image/jpeg',
+    w, h, current: JSON.stringify(compact), metrics, attempt,
+  }, signal))
+}
+
+function normaliseSpec(raw: unknown): PlanSpec {
+  const base = normalise(raw as Partial<AiRead>)
+  const r = (raw ?? {}) as { walls?: unknown[]; entrance?: { wall?: unknown; opening?: unknown } | null }
+  const n01 = (v: unknown) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : NaN)
+  const walls: SpecWall[] = (Array.isArray(r.walls) ? r.walls : []).slice(0, 400).flatMap((q) => {
+    const w = (q ?? {}) as Record<string, unknown>
+    const x1 = n01(w.x1), y1 = n01(w.y1), x2 = n01(w.x2), y2 = n01(w.y2)
+    if ([x1, y1, x2, y2].some(isNaN) || (x1 === x2 && y1 === y2)) return []
+    const openings = (Array.isArray(w.openings) ? w.openings : []).slice(0, 20).flatMap((o) => {
+      const op = (o ?? {}) as Record<string, unknown>
+      const t = n01(op.t), ow = n01(op.w)
+      if (isNaN(t) || isNaN(ow) || ow <= 0) return []
+      return [{ kind: op.kind === 'window' ? 'window' : 'door', t, w: ow } as SpecOpening]
+    })
+    return [{ x1, y1, x2, y2, openings }]
+  })
+  const e = r.entrance
+  const ew = Number(e?.wall), eo = Number(e?.opening)
+  const entrance = e && Number.isInteger(ew) && Number.isInteger(eo) && walls[ew]?.openings[eo]?.kind === 'door' ? { wall: ew, opening: eo } : null
+  return { walls, rooms: base.rooms, dimension: base.dimension, entrance, notes: base.notes }
+}
+
 export async function readPlanWithClaude(image: Blob, w: number, h: number, wantWalls: boolean, signal: AbortSignal): Promise<AiRead> {
   const mode = await aiMode()
   if (!mode) throw { code: 'unavailable' }

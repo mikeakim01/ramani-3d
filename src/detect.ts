@@ -27,11 +27,25 @@ export interface DetectResult {
 
 const MAX_WORK = 1600
 
-export function detectWalls(src: HTMLCanvasElement | HTMLImageElement, opt: DetectOptions): DetectResult {
-  const t0 = performance.now()
+export interface WallMask {
+  /** 1 where the drawing has wall-thick ink (text, dimensions and door swings removed) */
+  walls: Uint8Array
+  /** all ink */
+  ink: Uint8Array
+  W: number
+  H: number
+  /** work-image pixels per source pixel */
+  k: number
+  style: 'solid' | 'double'
+  /** wall half-thickness in work pixels */
+  ht: number
+}
+
+/** Steps 1–3: the wall-only mask of a drawing at a working resolution of at most `maxWork` px. */
+export function wallMask(src: HTMLCanvasElement | HTMLImageElement, opt: DetectOptions, maxWork = MAX_WORK): WallMask {
   const sw = 'naturalWidth' in src ? src.naturalWidth : src.width
   const sh = 'naturalHeight' in src ? src.naturalHeight : src.height
-  const k = Math.min(1, MAX_WORK / Math.max(sw, sh))
+  const k = Math.min(1, maxWork / Math.max(sw, sh))
   const W = Math.max(1, Math.round(sw * k)), H = Math.max(1, Math.round(sh * k))
   const c = document.createElement('canvas')
   c.width = W
@@ -73,6 +87,12 @@ export function detectWalls(src: HTMLCanvasElement | HTMLImageElement, opt: Dete
   const r = Math.max(1.2, ht * 0.55 * opt.sensitivity)
   const core = threshold(dist, (d) => d >= r)
   const walls = threshold(distTo(core, W, H, 1), (d) => d <= r + 0.5)
+  return { walls, ink, W, H, k, style, ht }
+}
+
+export function detectWalls(src: HTMLCanvasElement | HTMLImageElement, opt: DetectOptions): DetectResult {
+  const t0 = performance.now()
+  const { walls, ink, W, H, k, style, ht } = wallMask(src, opt)
 
   // 4. rectangles → centre lines
   const minLen = Math.max(14, ht * 4)
@@ -125,7 +145,7 @@ function otsu(hist: Uint32Array, n: number) {
 }
 
 /** Chamfer (3-4) distance to the nearest pixel whose mask value equals `src`. */
-function distTo(mask: Uint8Array, W: number, H: number, src: 0 | 1): Float32Array {
+export function distTo(mask: Uint8Array, W: number, H: number, src: 0 | 1): Float32Array {
   const INF = 1e9
   const d = new Float32Array(W * H)
   for (let i = 0; i < W * H; i++) d[i] = mask[i] === src ? 0 : INF

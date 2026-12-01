@@ -290,3 +290,58 @@ td:last-child { text-align: right; padding-left: 12px }
 /* error notice */
 .err-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100;max-width:min(92vw,480px);padding:12px 16px;background:#1a0000;color:#fff;border-left:4px solid var(--rosso);font:600 14px/1.4 'Titillium Web',system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);animation:toastIn .2s ease-out}
 @keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}}
+
+/* ---------- build screen (loader) ---------- */
+/* Always dark, like a showroom before the lights come up. */
+.loader { position: fixed; inset: 0; z-index: 90; display: grid; grid-template-columns: minmax(320px, 0.9fr) 1.1fr; gap: clamp(24px, 4vw, 64px); align-items: center; padding: clamp(24px, 5vw, 72px); background: radial-gradient(120% 90% at 70% 40%, #1a1a1a 0%, #050505 70%); color: #f3f3f3; color-scheme: dark; opacity: 0; transition: opacity .35s ease }
+.loader.in { opacity: 1 }
+.loader.out { opacity: 0; transform: scale(1.06); transition: opacity .8s ease, transform .9s cubic-bezier(.2,.7,.2,1); pointer-events: none }
+.loader::before { content: ''; position: absolute; inset: 0 0 auto; height: 4px; background: var(--rosso) }
+.ld-kicker { display: flex; align-items: center; gap: 10px; margin: 0; font: 700 13px var(--font); letter-spacing: .18em; text-transform: uppercase; color: #9a9a9a }
+.ld-dot { width: 8px; height: 8px; background: var(--rosso); animation: ldBlink 1s steps(2, start) infinite }
+@keyframes ldBlink { to { visibility: hidden } }
+.ld-pct { display: flex; align-items: flex-start; margin: 8px 0 6px; font: italic 900 clamp(96px, 14vw, 190px)/.86 var(--font); font-variant-numeric: tabular-nums; letter-spacing: -.02em }
+.ld-pct span { font-size: .32em; margin: .18em 0 0 .08em; color: var(--rosso-hi) }
+.ld-bar { height: 6px; background: #262626; transform: skewX(-20deg); overflow: hidden }
+.ld-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--rosso), var(--rosso-hi)) }
+.ld-stage { margin: 14px 0 22px; font: 600 clamp(17px, 1.6vw, 21px)/1.3 var(--font); min-height: 1.3em }
+.ld-attempts { list-style: none; margin: 0 0 22px; padding: 0; border-top: 1px solid #2a2a2a }
+.ld-attempts li { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid #2a2a2a; color: #8a8a8a; transition: color .3s }
+.ld-attempts .n { font: 700 13px var(--font); color: #5e5e5e }
+.ld-attempts .t b { display: block; font: 600 15px/1.25 var(--font) }
+.ld-attempts .t small { display: block; font-size: 12.5px; color: #7a7a7a; line-height: 1.35 }
+.ld-attempts .s { font: italic 900 22px var(--font); font-variant-numeric: tabular-nums }
+.ld-attempts li.run { color: #fff }
+.ld-attempts li.run .n { color: var(--rosso-hi) }
+.ld-attempts li.run .s { animation: ldPulse 1s ease-in-out infinite alternate }
+.ld-attempts li.done { color: #e6e6e6 }
+.ld-attempts li.fail .s { color: var(--rosso-hi) }
+.ld-attempts li.best { color: #fff }
+.ld-attempts li.best .s { color: var(--giallo) }
+.ld-attempts li.best .t b::after { content: 'BEST'; margin-left: 8px; padding: 1px 6px; font: 700 10px var(--font); letter-spacing: .1em; color: #000; background: var(--giallo); vertical-align: 2px }
+@keyframes ldPulse { from { opacity: .35 } to { opacity: 1 } }
+.ld-stop { color: #cfcfcf; border-color: #444 }
+.ld-right { display: flex; flex-direction: column; gap: 12px; min-height: 0; max-height: 100% }
+.ld-plan { position: relative; padding: 14px; background: #0d0d0d; border: 1px solid #232323 }
+.ld-frame { --mh: min(64vh, 640px); position: relative; width: min(100%, calc(var(--mh) * var(--ar, 1.3))); margin: 0 auto; overflow: hidden; background: #fff }
+.ld-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: grayscale(1) contrast(1.05); opacity: .55 }
+.ld-svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.ld-svg line { stroke-linecap: butt }
+.ld-svg .w { stroke: var(--rosso) }
+.ld-svg .door { stroke: #0050ff }
+.ld-svg .window { stroke: #00a3c4 }
+.ld-svg .draw { animation: ldDraw .7s ease-out }
+@keyframes ldDraw { from { opacity: 0 } }
+.ld-scan { position: absolute; left: 0; right: 0; height: 3px; background: var(--rosso-hi); box-shadow: 0 0 18px 4px rgb(255 42 26 / .45); animation: scan 2.4s ease-in-out infinite alternate }
+.ld-cap { margin: 0; font: 600 13px var(--font); letter-spacing: .06em; text-transform: uppercase; color: #8a8a8a }
+@media (max-width: 860px) {
+  .loader { grid-template-columns: 1fr; align-content: start; overflow-y: auto; gap: 18px; padding: 28px 18px }
+  .ld-right { order: -1 }
+  .ld-frame { --mh: 34vh }
+  .ld-pct { font-size: 96px }
+  .ld-attempts li { padding: 8px 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ld-scan, .ld-dot, .ld-attempts li.run .s { animation: none }
+  .loader.out { transform: none }
+}

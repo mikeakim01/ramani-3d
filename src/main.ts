@@ -3,10 +3,11 @@ import { zipSync } from 'fflate'
 import { Editor, type Focus, type Tool } from './editor'
 import { Viewer } from './viewer'
 import { exteriorDoors, findRooms, type ExteriorDoor } from './rooms'
-import { learnPlan } from './learn'
 import { drawSamplePlan } from './sample'
 import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
 import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
+import { runPipeline } from './pipeline'
+import { Loader } from './loader'
 import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, type Room, type RoomType } from './types'
 
 {
@@ -17,7 +18,6 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     if (text) e.textContent = text
     return e
   }
-  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
   const fmt = (n: number, d = 2) => n.toFixed(d)
 
   // ------------------------------------------------------------------ state
@@ -36,6 +36,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   const opts = { furniture: true, roof: false, underlay: false, labels: true }
   type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
   let stages: Stage[] = []
+  let lastMatch: { score: number; best: string; tries: number } | null = null
 
   const editor = new Editor($('sheet'))
   let viewer: Viewer | null = null
@@ -297,7 +298,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
     const s = drawSamplePlan()
     isDemo = true
     project = { ...emptyProject(), name: 'Demo house', image: s.canvas.toDataURL('image/png'), imgW: s.canvas.width, imgH: s.canvas.height, scale: s.scale, scaleNote: 'From the 14.00 m dimension on the drawing', labels: s.labels }
-    await analyse(s.canvas)
+    await autoBuild(s.canvas)
   }
 
   async function openPlan(file: File) {
@@ -307,7 +308,7 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
       const pl = await loadPlanFile(file)
       project = { ...project, name: pl.name, image: pl.dataUrl, imgW: pl.w, imgH: pl.h }
       const img = await loadImage(pl.dataUrl)
-      await analyse(img, pl.pages)
+      await autoBuild(img, pl.pages)
     } catch (e) {
       goStep(1)
       alertBox(`That file couldn’t be opened. ${(e as Error)?.message ?? ''}`)
@@ -315,98 +316,81 @@ import { DEFAULTS, ROOM_TYPES, emptyProject, len, roomColor, uid, type Project, 
   }
 
   // ------------------------------------------------------------------ step 2: analyse ("learn the plan")
-  async function analyse(src: HTMLCanvasElement | HTMLImageElement, pages?: number) {
+  /**
+   * Read the plan, check the reading against the drawing up to 3 times with Claude,
+   * keep the best, and reveal the finished 3D model behind a build screen of at least 20 s.
+   */
+  async function autoBuild(src: HTMLCanvasElement | HTMLImageElement, pages?: number) {
     analysing = true
     reached = 2
     project.walls = []
     project.entrance = null
     rooms = []
-    stages = [
-      { id: 'read', label: 'Reading the drawing', state: 'wait', detail: '' },
-      { id: 'walls', label: 'Learning the walls', state: 'wait', detail: '' },
-      { id: 'open', label: 'Finding doors and windows', state: 'wait', detail: '' },
-      { id: 'rooms', label: 'Finding rooms', state: 'wait', detail: '' },
-      { id: 'ai', label: 'Reading room names and dimensions', state: 'wait', detail: '' },
-      { id: 'scale', label: 'Setting the scale', state: 'wait', detail: '' },
-      { id: 'entry', label: 'Looking for the entrance', state: 'wait', detail: '' },
-    ]
-    goStep(2)
-    editor.setProject(project, [], true)
-    editor.setScanning(true)
-    ;($('next') as HTMLButtonElement).disabled = true
-    ;($('back') as HTMLButtonElement).disabled = true
     const t0 = performance.now()
-    const set = (id: string, state: Stage['state'], detail = '') => {
-      const s = stages.find((x) => x.id === id)!
-      s.state = state
-      if (detail) s.detail = detail
-      renderPanel()
-    }
+    const loader = new Loader(project.image!, project.imgW, project.imgH, 20000)
+    const ctl = new AbortController()
+    loader.onStop = () => { ctl.abort(); aiCtl?.abort() }
+    const mode = await aiMode()
+    const wantAi = !isDemo && !!mode && ($('useAi') as HTMLInputElement).checked
     try {
-      set('read', 'run')
-      await pause(350)
-      set('read', 'done', `${project.imgW} × ${project.imgH} px${pages && pages > 1 ? ` · page 1 of ${pages}` : ''}`)
-
-      set('walls', 'run')
-      await pause(250)
-      const learned = learnPlan(src, project)
-      sens = learned.sensitivity
-      project.walls = learned.walls
-      if (!isDemo) { project.scale = learned.scaleGuess; project.scaleNote = 'Estimated from wall thickness (about 20 cm walls)' }
-      rooms = findRooms(project)
-      editor.setProject(project, rooms)
-      set('walls', learned.walls.length ? 'done' : 'skip', learned.walls.length
-        ? `${learned.walls.length} walls · ${learned.style === 'double' ? 'double-line' : 'solid'} style · tried ${learned.tried} readings, kept the one that closes the most rooms`
-        : 'No walls found — you can draw them in step 4')
-      await pause(300)
-
-      set('open', 'run')
-      await pause(250)
-      const ops = project.walls.flatMap((w) => w.openings)
-      set('open', 'done', `${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`)
-
-      set('rooms', 'run')
-      await pause(250)
-      rooms = findRooms(project)
-      editor.setProject(project, rooms)
-      set('rooms', rooms.length ? 'done' : 'skip', rooms.length ? `${rooms.length} closed spaces` : 'No closed rooms yet — close gaps in step 4')
-
-      let fromClaude = false
-      if (isDemo) set('ai', 'skip', 'Names are already on the demo drawing')
-      else if (aiReady && ($('useAi') as HTMLInputElement).checked) {
-        set('ai', 'run', 'Claude is reading the drawing… up to a minute')
-        try {
-          const res = await claudeRead(project.walls.length < 4)
-          fromClaude = res.dimension
-          set('ai', 'done', res.summary || 'Nothing readable found')
-        } catch (e) {
-          set('ai', 'skip', aiErrorText((e as { code?: string })?.code))
-        }
-      } else set('ai', 'skip', aiReady ? 'Off — you’ll name rooms in step 6' : 'Not available here — you’ll name rooms in step 6')
-
-      set('scale', 'run')
-      await pause(250)
-      set('scale', 'done', `1 m = ${fmt(1 / project.scale, 1)} px · ${isDemo ? 'from the 14.00 m dimension' : fromClaude ? 'from a dimension Claude read' : 'estimated, please check'}`)
-
-      set('entry', 'run')
-      await pause(250)
-      rooms = findRooms(project)
-      doorsOut = exteriorDoors(project)
-      if (doorsOut.length) {
-        const pick = [...doorsOut].sort((a, b) => b.width - a.width || b.c.y - a.c.y)[0]
-        project.entrance = { wallId: pick.wallId, openingId: pick.openingId }
-        set('entry', 'done', `${doorsOut.length} outside door${doorsOut.length > 1 ? 's' : ''} · suggested the one on the ${sideOf(pick.out)} side`)
-      } else set('entry', 'skip', 'No outside door found — add one in step 5')
+      // inside claude.ai the viewer's own Claude reads names and a dimension; the checks need the server
+      if (wantAi && mode === 'sample') {
+        loader.stage('Claude is reading room names and dimensions')
+        await claudeRead(false).catch(() => null)
+      }
+      const res = await runPipeline(src, project, { ai: wantAi && mode === 'server', demo: isDemo }, {
+        stage: (t) => loader.stage(t),
+        attempts: (l) => loader.attempts(l),
+        candidate: (p, sc) => loader.candidate(p, sc),
+      }, ctl.signal)
+      project = res.project
+      lastMatch = { score: res.match.score, best: res.best.label, tries: res.attempts.filter((a) => a.state === 'done').length }
+      stages = [
+        { id: 'read', label: 'Reading the drawing', state: 'done', detail: `${project.imgW} × ${project.imgH} px${pages && pages > 1 ? ` · page 1 of ${pages}` : ''}` },
+        ...res.attempts.map((a): Stage => ({
+          id: a.key,
+          label: a.label + (a.best ? ' · used' : ''),
+          state: a.state === 'done' ? 'done' : 'skip',
+          detail: [a.score != null ? `${Math.round(a.score * 100)}% match` : '', a.note ?? ''].filter(Boolean).join(' · '),
+        })),
+        { id: 'scale', label: 'Scale', state: 'done', detail: `1 m = ${fmt(1 / project.scale, 1)} px · ${res.scaleFrom === 'drawing' ? 'from the drawing' : res.scaleFrom === 'claude' ? 'from a dimension Claude read' : 'estimated, please check'}` },
+      ]
+      if (res.notes) stages.push({ id: 'notes', label: 'Claude’s note', state: 'done', detail: res.notes })
+    } catch (e) {
+      console.error(e)
+      lastMatch = null
+      stages = [{ id: 'read', label: 'Reading the drawing', state: 'skip', detail: 'Something went wrong — you can trace the walls in step 4' }]
     } finally {
       analysing = false
-      editor.setScanning(false)
+      rooms = findRooms(project)
+      doorsOut = exteriorDoors(project)
+      reached = 7
       resetHistory()
       refresh()
-      ;($('next') as HTMLButtonElement).disabled = false
-      ;($('back') as HTMLButtonElement).disabled = false
-      renderPanel()
-      status(`Done in ${fmt((performance.now() - t0) / 1000, 1)} s. Next, confirm each part.`, { strong: 'Analysis finished.' })
+      editor.setProject(project, rooms, true)
       persist()
+    }
+    // build the model behind the screen, then open it up
+    if (project.walls.length) {
+      goStep(8)
+      const ops = project.walls.flatMap((w) => w.openings)
+      await loader.finish([
+        `Raising ${project.walls.length} walls to ${fmt(project.wallHeight, 1)} m`,
+        `Cutting ${ops.filter((o) => o.kind === 'door').length} doors and ${ops.filter((o) => o.kind === 'window').length} windows`,
+        `Laying floors in ${rooms.length} rooms`,
+        'Furnishing the rooms',
+        project.entrance ? 'Marking the main entrance' : 'Lighting the showroom',
+      ])
+      await loader.reveal()
+      const m = lastMatch
+      status(m
+        ? `${Math.round(m.score * 100)}% match with your drawing · best of ${m.tries} reading${m.tries === 1 ? '' : 's'} (${m.best.replace(/ ·.*$/, '').toLowerCase()}). Use Edit plan to fix anything.`
+        : 'Use Edit plan to fix anything.', { strong: `Built in ${fmt((performance.now() - t0) / 1000, 0)} s.` })
+    } else {
+      await loader.finish()
+      await loader.reveal()
+      goStep(4)
+      status('No walls could be read from this drawing. Trace them with the Wall tool.', { warn: true })
     }
   }
 
