@@ -517,7 +517,8 @@ export class Viewer {
   private bindEnv() {
     const el = this.renderer.domElement
     this.gizmo = new TransformControls(this.camera, el)
-    this.gizmo.setSize(0.85)
+    // bigger handles for fingers
+    this.gizmo.setSize(matchMedia('(pointer: coarse)').matches ? 1.3 : 0.85)
     this.scene.add(this.gizmo.getHelper())
     this.gizmo.addEventListener('dragging-changed', (e) => {
       const dragging = (e as unknown as { value: boolean }).value

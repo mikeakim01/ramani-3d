@@ -240,9 +240,11 @@
 - **Status:** ✅ verified (the regression runs under the real CSP).
 - **Risk:** M. New assets (GLB furniture, textures) must stay same-origin.
 
-### F27. Phone layout
-- **Status:** ✅ verified (start page); ✅ manual (3D, earlier).
-- **Risk:** M.
+### F27. Phone and tablet layout
+- **What:** bottom-sheet step panel (small/half/full) on phones; side panel on landscape phones; compact 3D-view controls; Environment Studio with library and details sheets; touch wording and help.
+- **Files:** `style.css`, `index.html`, `main.ts` (sheet), `env/ui/*`.
+- **Status:** ✅ verified (`tests/e2e/phone.py`, 29 checks, emulated touch devices). Real phones: manual.
+- **Risk:** M (many breakpoints: ≤860 px portrait, ≤600 px, ≤520 px-high landscape, coarse pointers).
 
 ### F28. claude.ai artifact build (single file + `ocr/`)
 - **Status:** ❓ published, not verified in the real viewer.

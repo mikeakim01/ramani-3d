@@ -44,7 +44,7 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 |---|---|---|---|---|
 | P1 | Claude reading is off (`CLAUDE_ENABLED = false`). It was never confirmed against the real API, writes straight into the model without approval, and its prompts are duplicated in `ai.ts` and `api/read-plan.ts`. Drawings must not be sent without explicit consent. | Medium | `config.ts`, audit §5. | Phase 3, with a consent step and approve-before-apply. |
 | P2 | The claude.ai artifact build hasn't been checked in the real artifact viewer since the OCR change. | Low | Feature inventory F28. | Next artifact publish. |
-| P3 | Pinch zoom, the walk touch pad and full screen are only checked by hand. | Low | Regression plan §2. | Add touch e2e checks in Phase 1. |
+| P3 | Phone layouts are tested on emulated touch devices (`tests/e2e/phone.py`); pinch zoom and the walk pad's movement, and real iPhone Safari / Android Chrome, are still checked by hand. | Low | Regression plan. | Try on real phones. |
 | P4 | No performance budget test; numbers are from one measurement. | Low | Regression plan §4 (N). | Phase 1. |
 | P5 | The PDF reader chunk is about 500 KB gzipped (loaded only when a PDF is opened). | Low | Build output. | Watch; consider a lighter text-only path in Phase 3. |
 

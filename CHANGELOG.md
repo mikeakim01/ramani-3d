@@ -3,7 +3,20 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
-## Unreleased — Environment Studio (2 December 2026)
+## Unreleased — Phones and touch screens (2 December 2026)
+
+### Changed
+- **Edit steps on phones** work like an app: the plan fills the screen and the step panel is a bottom sheet with a handle. Drag it to small, half or full height; tap the handle to switch between half and full; touching the plan while the sheet is full brings the plan back; picking a wall, door or room opens the sheet to show its details. Back and Next are always on screen. At full height the plan's toolbars step aside.
+- **Landscape phones** put the plan beside a narrow scrolling panel, with a slimmer header.
+- **3D view on phones**: a one-line title under the Edit plan and Environment buttons, full-width Orbit / Walk in, a scrolling row of options with a fade at its edge, Roof and Walls side by side, and Snapshot / 3D file / Save as an even row. The walk pad sits clear of the controls; on touch screens the keyboard walking hint is hidden. Landscape phones get one scrolling row.
+- **Environment Studio on phones**: Done, Undo and Redo stay pinned while the top bar scrolls; the library is a bottom sheet (tucked, peek, open) that tucks itself away while you place, paint or draw, so you can tap the ground; a selection's details open as a sheet in its place. Bigger buttons, swatches and move handles on touch screens, and "tap" wording instead of "click" and "drag". Landscape phones get narrow side panels.
+- **Start and help on touch screens**: "Choose your floor plan" and "Open files or photos" instead of drag-and-drop wording; help explains pinch, two-finger pan, tap and the walk pad instead of keyboard shortcuts, and opens as a full-height scrolling sheet on phones.
+- The header's step row fades at its edges on phones instead of slicing the neighbouring steps.
+
+### Added
+- `tests/e2e/phone.py`: 29 checks at 390×844, 360×740 and 844×390 (touch) plus a desktop guard — no sideways scrolling, Back/Next always reachable, the sheet's drag states, every 3D control on screen, the walk pad, tap-to-place in the studio, details sheet, landscape layouts.
+
+## Environment Studio (2 December 2026)
 
 The building can now be shown in a living neighbourhood. Everything here is stored apart from the building and never changes it; older project files open as before (they simply have no surroundings until you open the Environment Studio).
 

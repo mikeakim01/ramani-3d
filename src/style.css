@@ -546,3 +546,146 @@ td:last-child { text-align: right; padding-left: 12px }
   .es:not(.has-sel) .es-right { display: none }
   .es-status { font-size: 12px }
 }
+
+/* ------------------------------------------------------------------ phones: plan steps as an app, panel as a bottom sheet */
+.sheet-grip { display: none; flex: none; width: 100%; height: 24px; align-items: center; justify-content: center; padding: 0; background: var(--panel); border: 0; cursor: grab; touch-action: none; position: sticky; top: 0; z-index: 6 }
+.sheet-grip span { width: 46px; height: 5px; border-radius: 3px; background: light-dark(#c4c4c4, #555) }
+.sheet-grip:focus-visible { outline: 2px solid var(--giallo); outline-offset: -2px }
+@media (max-width: 860px) and (min-height: 521px) {
+  .desk { display: flex; flex-direction: column; height: calc(100dvh - 60px); overflow: hidden }
+  .sheet-wrap { flex: 1 1 auto; height: auto; min-height: 0 }
+  .panel { flex: none; height: var(--sheet-h, 44dvh); max-height: calc(100dvh - 60px - 96px); overflow-y: auto; overscroll-behavior: contain; position: relative; z-index: 6; box-shadow: 0 -10px 28px rgb(0 0 0 / .16); transition: height .22s ease }
+  .desk.dragging .panel { transition: none }
+  .desk[data-sheet='min'] .panel { --sheet-h: auto }
+  .desk[data-sheet='half'] .panel { --sheet-h: 44dvh }
+  .desk[data-sheet='full'] .panel { --sheet-h: calc(100dvh - 60px - 96px) }
+  .desk[data-sheet='min'] .panel-head p, .desk[data-sheet='min'] .panel-body, .desk[data-sheet='min'] .inspect { display: none }
+  .sheet-grip { display: flex }
+  .panel-head { padding: 2px 16px 10px; gap: 12px }
+  .stepnum { font-size: 32px }
+  .panel-head h2 { font-size: 22px }
+  .panel-head p { font-size: 14px; margin-top: 4px }
+  .panel-body { flex: none; overflow: visible; padding: 12px 16px; gap: 12px }
+  .status { padding-inline: 16px }
+  .panel-foot { position: sticky; bottom: 0; margin-top: auto; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--panel); z-index: 5 }
+  .panel-foot button { min-height: 48px }
+  .toolopts { bottom: 56px }
+  /* the sheet covers most of the plan: its toolbars would only crowd the strip that's left */
+  .desk[data-sheet='full'] .floattools, .desk[data-sheet='full'] .zoombar, .desk[data-sheet='full'] .toolopts { display: none }
+}
+/* landscape phones: the plan beside a narrow panel, slimmer header */
+@media (max-height: 520px) and (orientation: landscape) {
+  .appbar { height: 48px }
+  .desk { display: grid; grid-template-columns: minmax(0, 1fr) min(320px, 42vw); height: calc(100dvh - 48px) }
+  .sheet-wrap { height: auto; min-height: 0 }
+  .panel { border-top: 0; border-left: 1px solid var(--line); overflow-y: auto }
+  .panel-head { padding: 10px 14px 8px }
+  .stepnum { font-size: 28px }
+  .panel-head h2 { font-size: 19px }
+  .panel-head p { font-size: 13px }
+  .panel-body { padding: 10px 14px; overflow: visible; flex: none }
+  .panel-foot { position: sticky; bottom: 0; margin-top: auto; padding: 8px 14px; background: var(--panel) }
+}
+
+/* ------------------------------------------------------------------ phones: the 3D view's controls */
+@media (max-width: 600px) {
+  .hud-top { flex-wrap: wrap; gap: 6px 8px; padding: calc(10px + env(safe-area-inset-top, 0px)) 10px 18px }
+  .hud-left { order: 1; flex: 1; gap: 6px }
+  .hud-left .hud-btn { flex: 1; padding: 0 10px; font-size: 11.5px }
+  .hud-title { order: 2; flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; text-align: left; min-width: 0 }
+  .hud-title b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 55% }
+  .hud-title span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+  .hud-status { top: calc(96px + env(safe-area-inset-top, 0px)); font-size: 13px; width: max-content; max-width: calc(100vw - 20px) }
+  .walk-hint { top: calc(136px + env(safe-area-inset-top, 0px)); white-space: normal; text-align: center; width: calc(100vw - 20px); font-size: 12.5px }
+  .hud-bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 26px 10px calc(10px + env(safe-area-inset-bottom, 0px)) }
+  .hud-bottom .seg { grid-column: 1 / -1; display: flex }
+  .hud-bottom .seg button { flex: 1; min-height: 44px }
+  .hud-bottom .chips { grid-column: 1 / -1; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 24px }
+  .hud-sel { justify-content: space-between; min-width: 0 }
+  .hud-sel select { flex: 1; min-width: 0; min-height: 40px }
+  .hud-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px }
+  .hud-actions .hud-btn { padding: 0 6px; font-size: 11.5px; min-height: 44px }
+  .pad { bottom: calc(250px + env(safe-area-inset-bottom, 0px)) }
+}
+/* touch screens: the walk pad replaces the keyboard hint */
+@media (hover: none) and (pointer: coarse) { .walk-hint { display: none } }
+/* landscape phones: one scrolling row of controls */
+@media (max-height: 520px) and (orientation: landscape) {
+  .hud-top { padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 10px }
+  .hud-title b { font-size: 15px }
+  .hud-title span { font-size: 12px }
+  .hud-btn { min-height: 36px; padding: 0 12px; font-size: 11.5px }
+  .hud-status { top: 56px; font-size: 13px }
+  .hud-bottom { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; padding: 16px 12px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 8px; scrollbar-width: none }
+  .hud-bottom > * { flex: none }
+  .hud-bottom { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); padding-right: 40px }
+  .chips { flex-wrap: nowrap }
+  .studio .seg button { min-height: 36px }
+  .pad { bottom: 72px; grid-template-columns: repeat(3, 46px) }
+  .pad button { height: 46px }
+}
+
+/* ------------------------------------------------------------------ phones: Environment Studio */
+.es-grip { display: none }
+@media (pointer: coarse) {
+  .es button { min-height: 40px }
+  .es-tabs button { min-height: 38px }
+  .es .es-swatches button { width: 34px; height: 34px }
+  .es select, .es input[type='search'], .es input[type='number'] { min-height: 40px; font-size: 16px }
+}
+@media (max-width: 760px) and (min-height: 521px) {
+  /* Done / undo / redo stay in reach while the rest of the top bar scrolls */
+  .es-right-end { order: -1; position: sticky; left: -14px; z-index: 2; margin: 0 0 0 -14px; padding: 0 8px 0 14px; background: #050505; box-shadow: 10px 0 12px -8px #000 }
+  .es-top { padding-left: 14px }
+  .es-tools { padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent); mask-image: linear-gradient(90deg, #000 90%, transparent) }
+  /* the library: a bottom sheet */
+  .es-left { top: auto; left: 0; right: 0; width: auto; bottom: 34px; height: var(--lib-h, 42dvh); border: 0; border-top: 1px solid var(--line); transition: height .22s ease; box-shadow: 0 -10px 30px rgb(0 0 0 / .45) }
+  .es.lib-tucked .es-left { --lib-h: auto }
+  .es.lib-peek .es-left { --lib-h: 42dvh }
+  .es.lib-open .es-left { --lib-h: 72dvh }
+  .es.lib-tucked .es-search, .es.lib-tucked .es-lib, .es.lib-tucked .es-licence { display: none }
+  .es-grip { display: flex; flex: none; height: 24px; min-height: 0 !important; align-items: center; justify-content: center; background: none !important; border: 0 !important; touch-action: none; cursor: grab }
+  .es-grip span { width: 46px; height: 5px; border-radius: 3px; background: #666 }
+  .es-search { padding-top: 0 }
+  .es-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px }
+  .es-tabs button { flex: none; padding: 0 12px }
+  .es-licence { display: none }
+  /* the selection's properties replace the library */
+  .es.has-sel .es-left { display: none }
+  .es-right { top: auto; left: 0; right: 0; width: auto; bottom: 34px; height: 50dvh; border: 0; border-top: 2px solid var(--rosso); box-shadow: 0 -10px 30px rgb(0 0 0 / .45) }
+  .es:not(.has-sel) .es-right { display: none }
+  .es-status { height: 34px; font-size: 12px; padding-inline: 10px }
+  .es-fps { display: none }
+}
+/* landscape phones: narrow side panels, one scrolling row on top */
+@media (max-height: 520px) and (orientation: landscape) {
+  .es-top { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px }
+  .es-group { flex: none }
+  .es-right-end { order: -1; position: sticky; left: -10px; z-index: 2; margin: 0 0 0 -10px; padding: 0 8px 0 10px; background: #050505 }
+  .es-tools { left: 236px; right: 8px; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none }
+  .es-left { top: calc(var(--es-top, 60px) + 4px); bottom: 30px; width: 228px; height: auto }
+  .es-right { top: calc(var(--es-top, 60px) + 48px); bottom: 30px; width: 260px; left: auto; right: 0; padding: 10px }
+  .es:not(.has-sel) .es-right { display: none }
+  .es-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
+  .es-tabs button { flex: none }
+  .es-licence { display: none }
+  .es-status { height: 30px; font-size: 12px }
+}
+
+/* wording for touch screens vs mouse and keyboard */
+.t-touch { display: none }
+@media (hover: none) and (pointer: coarse) {
+  .t-desk { display: none }
+  .t-touch { display: inline }
+  p.t-touch { display: block }
+}
+/* phones: help as a full-height sheet that scrolls */
+@media (max-width: 600px) {
+  .modal { place-items: stretch; padding: 0 }
+  .modal .sheet-card { max-height: 100dvh; overflow-y: auto; width: 100%; margin: 0; padding: calc(20px + env(safe-area-inset-top, 0px)) 18px calc(20px + env(safe-area-inset-bottom, 0px)) }
+  .modal .row { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom, 0px)); background: inherit; padding-block: 12px; margin-bottom: -12px }
+}
+@media (max-width: 600px) {
+  /* the step row scrolls: fade its edges instead of slicing the neighbouring steps */
+  .stepper { -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); padding-inline: 10px }
+}

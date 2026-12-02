@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { ASSETS, GROUNDS, type LibraryTab, search } from '../catalog'
 import { MAX_NEIGHBOURS, SLOTS, type Environment, type Slot } from '../model'
 import { Thumb } from './common'
+import type { LibSheet } from './Studio'
 
 export const TABS: { id: LibraryTab; label: string }[] = [
   { id: 'people', label: 'People' },
@@ -15,6 +16,9 @@ export const TABS: { id: LibraryTab; label: string }[] = [
 ]
 
 export interface LibraryProps {
+  /** phones: how far the library sheet is open */
+  sheet: LibSheet
+  onSheet: (s: LibSheet) => void
   env: Environment
   placing: string | null
   painting: string | null
@@ -33,15 +37,27 @@ export function Library(p: LibraryProps) {
   const used = new Set(p.env.neighbours.map((n) => n.slot))
   const free = SLOTS.filter((s) => !used.has(s.id))
 
+  // phones: swipe the handle up/down to resize the sheet, tap to step through the sizes
+  const order: LibSheet[] = ['tucked', 'peek', 'open']
+  const at = order.indexOf(p.sheet)
+  let y0 = 0
   return (
     <aside className="es-left" aria-label="Asset library">
+      <button type="button" className="es-grip" aria-label={p.sheet === 'open' ? 'Make the library smaller' : 'Show more of the library'} aria-expanded={p.sheet !== 'tucked'}
+        onPointerDown={(e) => { y0 = e.clientY }}
+        onPointerUp={(e) => {
+          const dy = e.clientY - y0
+          if (dy < -24) p.onSheet(order[Math.min(2, at + 1)])
+          else if (dy > 24) p.onSheet(order[Math.max(0, at - 1)])
+          else p.onSheet(p.sheet === 'open' ? 'tucked' : order[at + 1])
+        }}><span /></button>
       <div className="es-search">
-        <input type="search" placeholder="Search trees, people, pool…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the library" />
+        <input type="search" placeholder="Search trees, people, pool…" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => { if (p.sheet !== 'open') p.onSheet('open') }} aria-label="Search the library" />
       </div>
       {!q.trim() && (
         <div className="es-tabs" role="tablist">
           {TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={t.id === tab} className={t.id === tab ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
+            <button key={t.id} type="button" role="tab" aria-selected={t.id === tab} className={t.id === tab ? 'on' : ''} onClick={() => { setTab(t.id); if (p.sheet === 'tucked') p.onSheet('peek') }}>{t.label}</button>
           ))}
         </div>
       )}

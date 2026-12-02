@@ -57,8 +57,8 @@
     <label class="dropzone" for="file" id="dropzone">
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
       <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 31V9m0 0-8 8m8-8 8 8M8 30v8a2 2 0 0 0 2 2h28a2 2 0 0 0 2-2v-8"/></svg>
-      <b>Drop your floor plan here</b>
-      <span class="btn-red">Choose a file</span>
+      <b><span class="t-desk">Drop your floor plan here</span><span class="t-touch">Choose your floor plan</span></b>
+      <span class="btn-red"><span class="t-desk">Choose a file</span><span class="t-touch">Open files or photos</span></span>
       <small>PDF, PNG or JPG · one floor · straight walls read best</small>
     </label>
     <input id="file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden />
@@ -78,6 +78,7 @@
       <label class="opacity">Drawing <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.9" /></label>
     </div>
     <aside class="panel" id="panel">
+      <button class="sheet-grip" id="sheetGrip" type="button" aria-label="Show more of the panel" aria-expanded="false"><span></span></button>
       <div class="panel-head">
         <span class="stepnum" id="stepNum">02</span>
         <div><h2 id="stepTitle">Analyse</h2><p id="stepLead"></p></div>
@@ -161,7 +162,8 @@
     </table>
     <p>Walls are found automatically when they run straight across or down. Draw angled walls by hand with Shift held. One floor at a time, and only page 1 of a PDF.</p>
     <p class="mute">Your plan never leaves your browser: walls, doors, windows and labels are all read on your device.</p>
-    <p class="mute">Shortcuts: <kbd>V</kbd> select · <kbd>W</kbd> wall (drag, or click point to point; double-click or <kbd>Esc</kbd> to finish) · <kbd>R</kbd> room · <kbd>T</kbd> trace a wall · <kbd>X</kbd> flip door swing (<kbd>Shift X</kbd> hinge) · double-click a wall to split · <kbd>D</kbd> door · <kbd>N</kbd> window · <kbd>L</kbd> name a room · <kbd>S</kbd> measure · <kbd>F</kbd> fit · <kbd>Ctrl Z</kbd> undo · <kbd>Delete</kbd> remove</p>
+    <p class="mute t-touch">On a phone or tablet: pinch to zoom and drag with two fingers to move around the plan; tap a wall, door or window to change it. In 3D, drag to turn, pinch to zoom, and tap <b>Walk in</b> to walk with the arrow pad. The step panel slides up and down by its handle.</p>
+    <p class="mute t-desk">Shortcuts: <kbd>V</kbd> select · <kbd>W</kbd> wall (drag, or click point to point; double-click or <kbd>Esc</kbd> to finish) · <kbd>R</kbd> room · <kbd>T</kbd> trace a wall · <kbd>X</kbd> flip door swing (<kbd>Shift X</kbd> hinge) · double-click a wall to split · <kbd>D</kbd> door · <kbd>N</kbd> window · <kbd>L</kbd> name a room · <kbd>S</kbd> measure · <kbd>F</kbd> fit · <kbd>Ctrl Z</kbd> undo · <kbd>Delete</kbd> remove</p>
     <div class="row"><a class="btn-line" href="/status" target="_blank" rel="noopener">System status</a><button class="btn-red" id="helpClose" type="button">Close</button></div>
   </div>
 </div>

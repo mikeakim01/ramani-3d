@@ -75,6 +75,52 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     entrance: { label: 'Pick entrance', key: 'E', icon: 'M4 21h16M7 21V4h10v17M14 12h.01' },
   }
 
+  // ------------------------------------------------------------------ phones: the step panel is a bottom sheet
+  const phoneSheet = matchMedia('(max-width: 860px) and (min-height: 521px)')
+  type Sheet = 'min' | 'half' | 'full'
+  function setSheet(st: Sheet) {
+    $('desk').dataset.sheet = st
+    const g = $('sheetGrip')
+    g.setAttribute('aria-expanded', String(st !== 'min'))
+    g.setAttribute('aria-label', st === 'full' ? 'Make the panel smaller' : 'Show more of the panel')
+  }
+  {
+    const grip = $('sheetGrip'), panel = $('panel'), desk = $('desk')
+    setSheet('half')
+    let start: { y: number; h: number } | null = null
+    let moved = false
+    const end = (y: number | null) => {
+      if (!start) return
+      desk.classList.remove('dragging')
+      const h = y === null ? start.h : start.h - (y - start.y)
+      start = null
+      panel.style.height = ''
+      const cur = desk.dataset.sheet as Sheet
+      // a tap flips between half and full; a drag settles on the nearest size
+      if (!moved) setSheet(cur === 'full' ? 'half' : 'full')
+      else setSheet(h < innerHeight * 0.24 ? 'min' : h < innerHeight * 0.58 ? 'half' : 'full')
+    }
+    grip.addEventListener('pointerdown', (e) => {
+      if (!phoneSheet.matches) return
+      start = { y: e.clientY, h: panel.getBoundingClientRect().height }
+      moved = false
+      grip.setPointerCapture(e.pointerId)
+      desk.classList.add('dragging')
+    })
+    grip.addEventListener('pointermove', (e) => {
+      if (!start) return
+      const dy = e.clientY - start.y
+      if (Math.abs(dy) > 6) moved = true
+      if (moved) panel.style.height = `${Math.min(innerHeight - 156, Math.max(96, start.h - dy))}px`
+    })
+    grip.addEventListener('pointerup', (e) => end(e.clientY))
+    grip.addEventListener('pointercancel', () => { moved = true; end(null) })
+    // keyboard: Enter/Space on the handle
+    grip.addEventListener('click', (e) => { if (e.detail === 0) setSheet(desk.dataset.sheet === 'full' ? 'half' : 'full') })
+    // touching the plan while the sheet covers most of it brings the plan back
+    document.querySelector('.sheet-wrap')!.addEventListener('pointerdown', () => { if (phoneSheet.matches && desk.dataset.sheet === 'full') setSheet('half') })
+  }
+
   function goStep(n: number) {
     if (n > 1 && !P().underlay.image) n = 1
     if (n === 8 && !hasWebGL()) {
@@ -82,6 +128,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       n = Math.min(7, Math.max(2, reached))
     }
     if (n !== 8) closeEnvStudio()
+    if (n !== step && n >= 2 && n <= 7) setSheet('half')
     step = n
     reached = Math.max(reached, n)
     $('start').hidden = n !== 1
@@ -692,6 +739,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     box.replaceChildren()
     const s = editor.sel
     if (!s || step === 2 || step === 3 || step === 7) return
+    // phones: picking something opens the sheet enough to show its details
+    if (phoneSheet.matches && $('desk').dataset.sheet === 'min') setSheet('half')
     if (s.kind === 'wall') {
       const w = lv().walls.find((x) => x.id === s.id)
       if (!w) return

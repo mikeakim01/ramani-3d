@@ -24,6 +24,13 @@ type Tool =
   | { kind: 'line'; line: LineKind }
   | { kind: 'zone' }
 
+/** touch screens get "tap" wording; there's no drag-and-drop from the library on touch */
+const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+const verb = touch ? 'Tap' : 'Click'
+
+/** phones: the library is a bottom sheet — tucked (tabs only), peek, or open */
+export type LibSheet = 'tucked' | 'peek' | 'open'
+
 const LINE_LABEL: Record<LineKind, string> = { road: 'Road', driveway: 'Driveway', path: 'Path', wall: 'Wall', fence: 'Fence', hedge: 'Hedge' }
 
 export function Studio({ api }: { api: StudioApi }) {
@@ -38,6 +45,8 @@ export function Studio({ api }: { api: StudioApi }) {
   const [msg, setMsg] = useState('')
   const [guides, setGuides] = useState(true)
   const [fps, setFps] = useState(0)
+  const [lib, setLib] = useState<LibSheet>('peek')
+  const autoTucked = useRef(false)
   const [, force] = useState(0)
   const toolRef = useRef(tool); toolRef.current = tool
   const ptsRef = useRef(pts); ptsRef.current = pts
@@ -73,7 +82,7 @@ export function Studio({ api }: { api: StudioApi }) {
     e.objects.push(o)
     api.commit(`Add ${a.name.toLowerCase()}`)
     if (!keep) { setTool({ kind: 'select' }); select({ kind: 'object', id: o.id }) }
-    say(`${a.name} placed. ${keep ? 'Click again to add another, Esc to stop.' : 'Drag the arrows to move it; the properties are on the right.'}`)
+    say(`${a.name} placed. ${keep ? `${verb} again to add another.` : touch ? 'Drag the arrows to move it, or edit its details.' : 'Drag the arrows to move it; the properties are on the right.'}`)
   }, [api, select])
 
   // viewer callbacks: clicks on the ground, picks, gizmo moves, brushes
@@ -103,7 +112,7 @@ export function Studio({ api }: { api: StudioApi }) {
         lastClick.current = now
         setPts([...ptsRef.current, pt])
       } else if (t.kind === 'zone') {
-        if (!ptsRef.current.length) { setPts([pt]); say('Now click the opposite corner of the planting zone.') }
+        if (!ptsRef.current.length) { setPts([pt]); say(`Now ${verb.toLowerCase()} the opposite corner of the planting zone.`) }
         else finishZone(ptsRef.current[0], pt)
       }
     }
@@ -160,11 +169,14 @@ export function Studio({ api }: { api: StudioApi }) {
         }
       }
     }
-    if (tool.kind === 'place') say(`Click the ground to place ${assetById(tool.asset)?.name.toLowerCase() ?? 'it'} — or drag it from the library.`)
-    else if (tool.kind === 'paint') say(`Paint ${assetLabel(tool.ground)}: drag on the ground. Esc to stop.`)
+    // phones: get the library out of the way while the ground is being used
+    if (tool.kind !== 'select') { setLib((l) => { if (l !== 'tucked') autoTucked.current = true; return 'tucked' }) }
+    else if (autoTucked.current) { autoTucked.current = false; setLib('peek') }
+    if (tool.kind === 'place') say(`${verb} the ground to place ${assetById(tool.asset)?.name.toLowerCase() ?? 'it'}${touch ? '.' : ' — or drag it from the library.'}`)
+    else if (tool.kind === 'paint') say(`Paint ${assetLabel(tool.ground)}: drag on the ground.${touch ? '' : ' Esc to stop.'}`)
     else if (tool.kind === 'sculpt') say(`${tool.mode[0].toUpperCase() + tool.mode.slice(1)} the terrain: drag on the ground. The ground under the building never changes.`)
-    else if (tool.kind === 'line') say(`Click points for the ${LINE_LABEL[tool.line].toLowerCase()}. Double-click or Enter to finish, Esc to cancel.`)
-    else if (tool.kind === 'zone') say('Click one corner of the planting zone.')
+    else if (tool.kind === 'line') say(`${verb} points for the ${LINE_LABEL[tool.line].toLowerCase()}, then ${touch ? 'tap Finish' : 'double-click or press Enter'}.${touch ? '' : ' Esc to cancel.'}`)
+    else if (tool.kind === 'zone') say(`${verb} one corner of the planting zone.`)
     setPts([])
   }, [tool, v, api, select])
 
@@ -296,7 +308,7 @@ export function Studio({ api }: { api: StudioApi }) {
   const presetId = env.settings.preset ?? ''
 
   return (
-    <div className={`es ${sel ? 'has-sel' : ''}`} ref={rootRef}>
+    <div className={`es lib-${lib} ${sel ? 'has-sel' : ''} ${tool.kind !== 'select' ? 'tooling' : ''}`} ref={rootRef}>
       <div className="es-top" ref={topRef} role="toolbar" aria-label="Environment tools">
         <div className="es-group">
           <label className="es-sel">Preset
@@ -360,6 +372,8 @@ export function Studio({ api }: { api: StudioApi }) {
       </div>
 
       <Library
+        sheet={lib}
+        onSheet={(st) => { autoTucked.current = false; setLib(st) }}
         env={env}
         placing={tool.kind === 'place' ? tool.asset : null}
         painting={tool.kind === 'paint' ? tool.ground : null}
@@ -378,7 +392,7 @@ export function Studio({ api }: { api: StudioApi }) {
       <Inspector api={api} env={env} sel={sel} onSelect={select} onDuplicate={duplicate} onDelete={remove} />
 
       <div className="es-status" role="status" aria-live="polite">
-        <span>{msg || 'Click an object to select it. Drag from the library to place. M / R / S: move, rotate, resize.'}</span>
+        <span>{msg || (touch ? 'Tap an object to edit it. Tap a library item, then the ground, to place it.' : 'Click an object to select it. Drag from the library to place. M / R / S: move, rotate, resize.')}</span>
         <span className="es-fps">{fps} fps</span>
       </div>
     </div>
