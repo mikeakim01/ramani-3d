@@ -50,9 +50,9 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 |---|---|---|---|---|
 | D1 | Plans only: no sections, elevations, roof plan or site plan yet. | High (permits need them) | — | Next: sections and elevations from the model. |
 | D2 | Dimensions are drawn as lines and text, not CAD dimension objects, so they don't update when the DXF is edited. | Medium | `dxf.ts`. | Move the DXF to R2000+ with DIMENSION entities and hatching. |
-| D3 | Only walls that run straight across or down get dimension chains; angled walls are drawn but not dimensioned. Internal dimensions (room by room) aren't added. | Medium | `plan.ts` dimensions(). | Internal chains, and aligned dimensions for angled walls. |
+| D3 | Automatic chains cover walls that run straight across or down; angled walls and internal room-by-room sizes need the Dimension tool. | Low | `plan.ts` dimensions(). | Automatic internal chains. |
 | D4 | On a large plan at 1:200, short dimension figures and room names in small rooms can overlap. Choosing A1 or A2 at 1:100 avoids it. | Low | Mbweni villa on A3. | Smarter placement. |
-| D5 | No IFC export for BIM tools yet. | Medium | — | After sections. |
+| D5 | IFC doors and windows are simple panels (no frames or leaves), and spaces are the clear floor between walls. | Low | `ifc.ts`. | With door and window families. |
 
 ## Platform and verification
 

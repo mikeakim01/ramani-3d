@@ -7,7 +7,7 @@
  * migrates v2 project files, which stored pixels.
  */
 import type { RoofStyle } from './roof'
-import type { Opening, Project as PlanPx, RoomLabel, Wall } from './types'
+import type { Opening, Project as PlanPx, Pt, RoomLabel, Wall } from './types'
 import { uid } from './types'
 import { wallBounds } from './geometry'
 import type { SheetOptions } from './drawing/sheet'
@@ -46,6 +46,9 @@ export interface SceneObject {
   hidden?: boolean
 }
 
+/** a dimension the user placed: from a to b, its line pushed out by `off` (m, to the left of a→b) */
+export interface DimLine { id: string; a: Pt; b: Pt; off: number }
+
 export interface Level {
   id: string
   name: string
@@ -53,9 +56,13 @@ export interface Level {
   elevation: number
   /** default wall height, m */
   wallHeight: number
+  /** floor slab thickness, m (default 0.15) */
+  slab?: number
   walls: Wall[]
   labels: RoomLabel[]
   objects: SceneObject[]
+  /** dimensions placed with the Dimension tool */
+  dims?: DimLine[]
 }
 
 export interface Project {

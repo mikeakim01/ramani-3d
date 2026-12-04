@@ -171,7 +171,7 @@
 <div class="modal" id="drawDlg" hidden>
   <form class="sheet-card draw-card" role="dialog" aria-modal="true" aria-labelledby="drawTitle" id="drawForm" autocomplete="off">
     <h2 id="drawTitle">Drawings</h2>
-    <p class="mute">Floor plans with dimensions, as PDF sheets to print or send, or as a DXF to open in AutoCAD, ArchiCAD, Revit or BricsCAD. The title block details are saved with the project.</p>
+    <p class="mute">Floor plans with dimensions as PDF sheets to print or send, a DXF for AutoCAD, BricsCAD or LibreCAD, or an IFC model with walls, doors, windows, slabs and rooms for Revit, ArchiCAD and other BIM tools. The title block details are saved with the project.</p>
     <div class="draw-grid">
       <label class="fld wide"><span>Project</span><input type="text" name="project" maxlength="80"></label>
       <label class="fld"><span>Client</span><input type="text" name="client" maxlength="80"></label>
@@ -194,6 +194,7 @@
     <p class="draw-fit" id="drawFit" aria-live="polite"></p>
     <div class="row">
       <button class="btn-line" type="button" id="drawClose">Close</button>
+      <button class="btn-line" type="button" id="drawIfc">IFC for BIM</button>
       <button class="btn-line" type="button" id="drawDxf">DXF for CAD</button>
       <button class="btn-red" type="submit" id="drawPdf">PDF sheets</button>
     </div>

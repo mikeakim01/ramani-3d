@@ -143,6 +143,30 @@ function dimension(d: PlanDrawing, a: Pt, b: Pt, ext: { a: Pt; b: Pt }, scale: n
     : { p: { x: c.x, y: c.y + out * lift }, text: `${Math.round(v * 1000)}`, size: 2.2, align: 'center', layer: 'dim' })
 }
 
+/** a dimension placed by the user: any direction, its line `off` metres to the left of a→b */
+function alignedDim(d: PlanDrawing, a: Pt, b: Pt, off: number, scale: number) {
+  const L = Math.hypot(b.x - a.x, b.y - a.y)
+  if (L < 0.01) return
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, n = { x: -u.y, y: u.x }
+  const s = Math.sign(off) || 1
+  const A = { x: a.x + n.x * off, y: a.y + n.y * off }, B = { x: b.x + n.x * off, y: b.y + n.y * off }
+  const g = mm(1.5, scale), tick = mm(1.2, scale)
+  d.lines.push({ a: A, b: B, layer: 'dim', weight: 'fine' })
+  for (const [p, q] of [[a, A], [b, B]] as const) {
+    if (Math.abs(off) > g) d.lines.push({ a: { x: p.x + n.x * s * g, y: p.y + n.y * s * g }, b: { x: q.x + n.x * s * g, y: q.y + n.y * s * g }, layer: 'dim', weight: 'fine' })
+    d.lines.push({ a: { x: q.x - (u.x - n.x) * tick / 2, y: q.y - (u.y - n.y) * tick / 2 }, b: { x: q.x + (u.x - n.x) * tick / 2, y: q.y + (u.y - n.y) * tick / 2 }, layer: 'dim', weight: 'medium' })
+  }
+  let rot = Math.atan2(u.y, u.x)
+  if (rot > Math.PI / 2 + 1e-6) rot -= Math.PI
+  else if (rot <= -Math.PI / 2 + 1e-6) rot += Math.PI
+  // the figure sits on the line's outer side; "up" for the text is the side away from rot's baseline
+  const up = { x: Math.sin(rot), y: -Math.cos(rot) }
+  const side = up.x * n.x * s + up.y * n.y * s >= 0 ? 1 : -1
+  const lift = mm(1, scale) + (side < 0 ? mm(2.2, scale) : 0)
+  const c = { x: (A.x + B.x) / 2 + up.x * side * lift, y: (A.y + B.y) / 2 + up.y * side * lift }
+  d.texts.push({ p: c, text: `${Math.round(L * 1000)}`, size: 2.2, align: 'center', layer: 'dim', rot })
+}
+
 /** merge positions closer than 5 cm, keep them sorted */
 const uniq = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b), out: number[] = []
@@ -212,7 +236,10 @@ export function planDrawing(lv: Level, underlay: Underlay, opt: PlanOptions): Pl
       if (opt.areas !== false && room && room.area > 0.5) d.texts.push({ p: { x: l.p.x, y: l.p.y + mm(4, scale) }, text: `${room.area.toFixed(1)} m²`, size: 2, align: 'center', layer: 'room' })
     }
   }
-  if (opt.dims !== false) dimensions(lv.walls, d.building, d, scale)
+  if (opt.dims !== false) {
+    dimensions(lv.walls, d.building, d, scale)
+    for (const dl of lv.dims ?? []) alignedDim(d, dl.a, dl.b, dl.off, scale)
+  }
 
   // everything drawn
   let e = { ...d.building }

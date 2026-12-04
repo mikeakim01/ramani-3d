@@ -14,6 +14,7 @@ import { dataUrlToBlob, loadImage, loadPlanFile, saveFile } from './io'
 import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
 import { runPipeline } from './pipeline'
 import { ROOF_STYLES, type RoofStyle } from './roof'
+import { thicknessOf, wallType, wallTypeById, WALL_TYPES } from './build/walltypes'
 import { DOOR_STYLES, DOOR_WIDTHS, WALL_THICKNESS, WINDOW_STYLES, WINDOW_WIDTHS, styleOf, type DoorStyle, type WindowStyle } from './types'
 import type { TextBox } from './ocr'
 import { Loader } from './loader'
@@ -57,9 +58,9 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   const STEPS: Record<number, StepDef> = {
     2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
-    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'tape', 'pan'] },
-    5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'tape', 'pan'] },
-    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'tape', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'dim', 'tape', 'pan'] },
+    5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'dim', 'tape', 'pan'] },
+    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'dim', 'tape', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
   }
   const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
@@ -70,6 +71,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
     label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
+    dim: { label: 'Dimension · click two points, then where the line goes', key: 'K', icon: 'M3 17h18M3 13v8M21 13v8M8 17l-2 2M18 17l-2 2M7 5h10' },
     tape: { label: 'Tape measure · click two points', key: 'M', icon: 'M4 8h16v8H4zM8 8v3M12 8v4M16 8v3' },
     scale: { label: 'Measure', key: 'S', icon: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2' },
     pan: { label: 'Pan', key: 'H', icon: 'M12 3v18M3 12h18' },
@@ -763,7 +765,26 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       const split = el('button', 'btn-line sm', 'Split in half') as HTMLButtonElement
       split.type = 'button'
       split.onclick = () => editor.splitWall(w, len(w) / 2)
-      box.append(title('Selected wall'), field('Length (m)', numInput(len(w), 0.05, setLen)), field('Thickness (m)', numInput(w.t, 0.01, (n) => { w.t = n; commit() })), presets, split, del('Delete wall', deleteSel))
+      // build-up: what it's made of; choosing one sets the thickness
+      const bu = document.createElement('select')
+      const cur = wallType(w)
+      bu.append(new Option(`Nearest by thickness: ${cur.short}`, ''))
+      for (const t of WALL_TYPES) bu.append(new Option(`${t.short} · ${Math.round(thicknessOf(t) * 1000)} mm`, t.id))
+      bu.value = w.kind ?? ''
+      bu.onchange = () => {
+        const t = wallTypeById(bu.value)
+        if (t) { w.kind = t.id; w.t = thicknessOf(t) } else delete w.kind
+        commit('Wall build-up')
+      }
+      const layers = el('p', 'buildup', cur.layers.map((l) => `${Math.round(l.t * 1000)} mm ${l.name.replace(/^\d+(\.\d+)? mm /, '').toLowerCase()}`).join(' · '))
+      box.append(title('Selected wall'), field('Length (m)', numInput(len(w), 0.05, setLen)), field('Build-up', bu), layers, field('Thickness (m)', numInput(w.t, 0.01, (n) => { w.t = n; commit() })), presets, split, del('Delete wall', deleteSel))
+    } else if (s.kind === 'dim') {
+      const dl = (lv().dims ?? []).find((x) => x.id === s.id)
+      if (!dl) return
+      const L = Math.hypot(dl.b.x - dl.a.x, dl.b.y - dl.a.y)
+      box.append(title('Selected dimension'), el('p', 'buildup', `${Math.round(L * 1000)} mm, measured between the two points you picked. It appears on the PDF sheets and in the DXF.`),
+        field('Distance from the measured points (m)', numInput(Math.abs(dl.off), 0.05, (n) => { dl.off = (Math.sign(dl.off) || 1) * Math.max(0, n); commit('Move dimension') })),
+        del('Delete dimension', deleteSel))
     } else if (s.kind === 'opening') {
       const w = lv().walls.find((x) => x.id === s.wallId)
       const o = w?.openings.find((x) => x.id === s.id)
@@ -844,9 +865,10 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     if (s.kind === 'wall') l.walls = l.walls.filter((w) => w.id !== s.id)
     else if (s.kind === 'opening') { const w = l.walls.find((x) => x.id === s.wallId); if (w) w.openings = w.openings.filter((o) => o.id !== s.id) }
     else if (s.kind === 'label') l.labels = l.labels.filter((x) => x.id !== s.id)
+    else if (s.kind === 'dim') l.dims = (l.dims ?? []).filter((x) => x.id !== s.id)
     else return
     editor.sel = null
-    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : 'Remove name')
+    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : s.kind === 'dim' ? 'Delete dimension' : 'Remove name')
   }
 
   // scale picked on the plan
@@ -1150,6 +1172,16 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       const dxf = dxfBytes(planDxf(P(), { scale, dims: o.dims, rooms: o.rooms, areas: o.areas, levels: o.levels }))
       said(await saveFile(`${slug()}-plans.dxf`, new Blob([dxf as BlobPart], { type: 'application/dxf' })), 'DXF file (millimetres)')
     } catch (err) { console.error(err); status('The DXF couldn’t be made.') }
+  }
+  $('drawIfc').onclick = async () => {
+    status('Writing the IFC model…')
+    try {
+      const { projectIfc } = await import('./drawing/ifc')
+      const o = await drawOptions()
+      rememberDrawing(o)
+      const ifc = projectIfc(P(), { project: o.project, site: o.location, author: o.drawnBy })
+      said(await saveFile(`${slug()}.ifc`, new Blob([ifc], { type: 'application/x-step' })), 'IFC model (IFC4)')
+    } catch (err) { console.error(err); status('The IFC model couldn’t be made.') }
   }
   const closeDrawings = () => { $('drawDlg').hidden = true; $('drawings').focus() }
   $('drawClose').onclick = closeDrawings

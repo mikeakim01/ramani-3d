@@ -1,15 +1,16 @@
 import type { DoorStyle, Opening, Pt, Room, Wall, WindowStyle } from './types'
-import { level, wallsToMetres, type Level, type Project } from './model'
+import { level, wallsToMetres, type DimLine, type Level, type Project } from './model'
 import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
 import { freeStretch } from './geometry'
 
-export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'label' | 'pan' | 'entrance'
+export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
 export type Sel =
   | { kind: 'wall'; id: string }
   | { kind: 'opening'; wallId: string; id: string }
   | { kind: 'label'; id: string }
   | { kind: 'room'; id: string }
+  | { kind: 'dim'; id: string }
   | null
 
 interface Snap { p: Pt; kind: 'end' | 'wall' | 'align' | 'free'; guides: [Pt, Pt][] }
@@ -33,6 +34,9 @@ export class Editor {
   private scaleA: Pt | null = null
   /** tape measure: first end while measuring, and where the press started (a drag measures too) */
   private tapeA: Pt | null = null
+  /** dimension tool: the two measured points, then the line is pulled out to its place */
+  private dimA: Pt | null = null
+  private dimB: Pt | null = null
   private tapeDown: { x: number; y: number } | null = null
   /** settings for new walls, doors and windows (set from the tool bar) */
   opts: { wallT: number | null; doorStyle: DoorStyle; doorW: number; windowStyle: WindowStyle; windowW: number; sill: number; head: number } = {
@@ -121,6 +125,7 @@ export class Editor {
     this.tool = t
     this.scaleA = null
     this.tapeA = null
+    this.dimA = this.dimB = null
     this.chainStart = this.chainLast = null
     this.draft.innerHTML = ''
     this.el.dataset.tool = t
@@ -135,9 +140,10 @@ export class Editor {
 
   /** Esc: end a wall run or a measurement in progress. Returns true if something was cancelled. */
   cancelDraft() {
-    if (!this.chainLast && !this.scaleA && !this.drag && !this.tapeA && !this.draft.querySelector('.tape')) return false
+    if (!this.chainLast && !this.scaleA && !this.drag && !this.tapeA && !this.dimA && !this.draft.querySelector('.tape')) return false
     this.typed = ''
     this.tapeA = null
+    this.dimA = this.dimB = null
     this.chainStart = this.chainLast = null
     this.scaleA = null
     this.drag = null
@@ -218,6 +224,8 @@ export class Editor {
       const fs = 13 * sw
       parts.push(`<g class="lbl${on}" data-label="${l.id}" transform="translate(${l.p.x},${l.p.y})"><circle r="${5 * sw}" stroke-width="${1.5 * sw}" fill="${roomColor(l.type)}"/><text x="${8 * sw}" y="${4 * sw}" font-size="${fs}" stroke-width="${3 * sw}">${esc(l.name)}</text></g>`)
     }
+    parts.push('</g><g class="dims">')
+    for (const dl of this.lv.dims ?? []) parts.push(this.dimSvg(dl, this.sel?.kind === 'dim' && this.sel.id === dl.id))
     parts.push('</g>')
     this.svg.innerHTML = parts.join('')
     this.svg.appendChild(this.draft)
@@ -280,6 +288,8 @@ export class Editor {
           }
           const lbl = target.closest('[data-label]') as SVGElement | null
           if (lbl) { this.select({ kind: 'label', id: lbl.dataset.label! }); this.drag = { type: 'label', id: lbl.dataset.label! }; return }
+          const dm = target.closest('[data-dim]') as SVGElement | null
+          if (dm) { this.select({ kind: 'dim', id: dm.dataset.dim! }); return }
           const op = target.closest('[data-op]') as SVGElement | null
           if (op) { this.select({ kind: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }); this.drag = { type: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }; return }
           const hit = this.hitWall(q)
@@ -344,6 +354,24 @@ export class Editor {
           if (d / this.u > 4) this.onScalePicked(d / this.m)
           return
         }
+        case 'dim': {
+          // first click: start; second: end; third: where the line goes
+          if (!this.dimA) { this.dimA = this.snap(q).p; this.drawDimDraft(q); return }
+          if (!this.dimB) {
+            const b = this.ortho(this.dimA, this.snap(q).p, e.shiftKey)
+            if (Math.hypot(b.x - this.dimA.x, b.y - this.dimA.y) < 0.02) return
+            this.dimB = b
+            this.drawDimDraft(q)
+            return
+          }
+          const dl: DimLine = { id: uid('dm'), a: this.dimA, b: this.dimB, off: this.dimOffset(this.dimA, this.dimB, q) }
+          ;(this.lv.dims ??= []).push(dl)
+          this.dimA = this.dimB = null
+          this.draft.innerHTML = ''
+          this.onChange('commit', 'Add dimension')
+          this.select({ kind: 'dim', id: dl.id })
+          return
+        }
         case 'tape': {
           const p = this.snap(q).p
           if (!this.tapeA) { this.tapeA = p; this.tapeDown = { x: e.clientX, y: e.clientY }; this.drawTape(p, p); return }
@@ -391,6 +419,7 @@ export class Editor {
       this.lastQ = q
       this.lastFree = e.shiftKey
       if (this.tool === 'scale' && this.scaleA) { this.drawScale(this.scaleA, q); return }
+      if (this.tool === 'dim') { this.drawDimDraft(q, e.shiftKey); return }
       if (this.tool === 'tape') {
         if (this.tapeA) this.drawTape(this.tapeA, this.tapeEnd(this.tapeA, q, e.shiftKey))
         else if (!this.draft.querySelector('.tape')) this.draft.innerHTML = this.guidesSvg(this.snap(q))
@@ -1004,6 +1033,43 @@ export class Editor {
 
   /** short message for the status line */
   onHint: (text: string) => void = () => {}
+
+  /** signed distance of q from the line a→b, to its left */
+  private dimOffset(a: Pt, b: Pt, q: Pt) {
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    return ((q.x - a.x) * -(b.y - a.y) + (q.y - a.y) * (b.x - a.x)) / L
+  }
+
+  /** a placed dimension as drawn: extension lines, the line, ticks and the figure in mm */
+  private dimSvg(dl: DimLine, on = false, draft = false) {
+    const sw = this.u
+    const L = Math.hypot(dl.b.x - dl.a.x, dl.b.y - dl.a.y)
+    if (L < 1e-6) return ''
+    const ux = (dl.b.x - dl.a.x) / L, uy = (dl.b.y - dl.a.y) / L, nx = -uy, ny = ux
+    const A = { x: dl.a.x + nx * dl.off, y: dl.a.y + ny * dl.off }, B = { x: dl.b.x + nx * dl.off, y: dl.b.y + ny * dl.off }
+    const s = Math.sign(dl.off) || 1, g = 4 * sw, over = 4 * sw, t = 4 * sw
+    const ext = (p: Pt, q: Pt) => `M${p.x + nx * s * g},${p.y + ny * s * g}L${q.x + nx * s * over},${q.y + ny * s * over}`
+    const tick = (p: Pt) => `M${p.x - (ux - nx) * t},${p.y - (uy - ny) * t}L${p.x + (ux - nx) * t},${p.y + (uy - ny) * t}`
+    let ang = (Math.atan2(uy, ux) * 180) / Math.PI
+    if (ang > 90.01) ang -= 180
+    else if (ang < -89.99) ang += 180
+    const c = { x: (A.x + B.x) / 2 + nx * s * 6 * sw, y: (A.y + B.y) / 2 + ny * s * 6 * sw }
+    return `<g class="dimln${on ? ' on' : ''}${draft ? ' draft' : ''}" data-dim="${draft ? '' : dl.id}">` +
+      `<path class="hit" d="M${A.x},${A.y}L${B.x},${B.y}" stroke-width="${12 * sw}"/>` +
+      `<path d="${ext(dl.a, A)}${ext(dl.b, B)}M${A.x},${A.y}L${B.x},${B.y}" stroke-width="${1.1 * sw}"/>` +
+      `<path d="${tick(A)}${tick(B)}" stroke-width="${2 * sw}"/>` +
+      `<text x="${c.x}" y="${c.y}" font-size="${12 * sw}" stroke-width="${3 * sw}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang} ${c.x} ${c.y})">${Math.round(L * 1000)}</text></g>`
+  }
+
+  private drawDimDraft(q: Pt, free = false) {
+    if (!this.dimA) { this.draft.innerHTML = this.guidesSvg(this.snap(q)); return }
+    if (!this.dimB) {
+      const b = this.ortho(this.dimA, this.snap(q).p, free)
+      this.draft.innerHTML = this.dimSvg({ id: '', a: this.dimA, b, off: 0 }, false, true)
+      return
+    }
+    this.draft.innerHTML = this.dimSvg({ id: '', a: this.dimA, b: this.dimB, off: this.dimOffset(this.dimA, this.dimB, q) }, false, true)
+  }
 
   /** The tape's far end: snapped to walls, and to 15° steps with Shift. */
   private tapeEnd(a: Pt, q: Pt, steps: boolean) {

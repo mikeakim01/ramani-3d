@@ -133,6 +133,31 @@ with sync_playwright() as p:
     o_at2 = proj(pg, f'p.walls.find(w => w.id === "{info["w"]}").openings.find(o => o.id === "{info["o"]}").at')
     check('Nudge: arrows slide a door or window along its wall', abs(abs(o_at2 - o_at) - 0.05) < 1e-6, f'{o_at:.3f} → {o_at2:.3f}')
 
+    # ---------------- dimension tool, wall build-ups
+    pg.evaluate('window.ramani.goStep(4)'); pg.wait_for_timeout(400)
+    pg.keyboard.press('k')
+    n_d = proj(pg, '(p.dims || []).length')
+    d0 = scr(pg, 110, 700); d1 = scr(pg, 310, 700); d2 = scr(pg, 310, 730)
+    pg.mouse.click(*d0); pg.mouse.move(*d1, steps=4); pg.mouse.click(*d1); pg.mouse.move(*d2, steps=4); pg.mouse.click(*d2); pg.wait_for_timeout(300)
+    dl = proj(pg, '(p.dims || [])[(p.dims || []).length - 1]')
+    L = ((dl['b']['x'] - dl['a']['x']) ** 2 + (dl['b']['y'] - dl['a']['y']) ** 2) ** 0.5 if dl else 0
+    check('Dimension tool: three clicks place a dimension', proj(pg, '(p.dims || []).length') == n_d + 1 and 3.5 < L < 4.3 and abs(dl['off']) > 0.3, f'{L:.2f} m, off {dl["off"] if dl else 0:.2f}')
+    txt = pg.evaluate('[...document.querySelectorAll(".overlay .dimln:not(.draft) text")].map(t => t.textContent)')
+    check('Dimension tool: shows its length in mm on the plan', str(round(L * 1000)) in txt, str(txt))
+    check('Dimension tool: the new dimension is selected', pg.evaluate('window.ramani.editor.sel?.kind') == 'dim')
+    pg.keyboard.press('Delete'); pg.wait_for_timeout(300)
+    check('Dimension tool: Delete removes it', proj(pg, '(p.dims || []).length') == n_d)
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(300)
+    check('Dimension tool: undo brings it back', proj(pg, '(p.dims || []).length') == n_d + 1)
+    pg.keyboard.press('v')
+    wid = proj(pg, 'p.walls[0].id')
+    pg.evaluate(f'window.ramani.editor.select({{ kind: "wall", id: "{wid}" }})'); pg.wait_for_timeout(300)
+    pg.select_option('#inspect label:has-text("Build-up") select', 'brick230'); pg.wait_for_timeout(300)
+    w0 = proj(pg, f'p.walls.find(w => w.id === "{wid}")')
+    check('Build-up: choosing burnt brick sets the wall to 260 mm', w0.get('kind') == 'brick230' and abs(w0['t'] - 0.26) < 1e-6, f"{w0.get('kind')} {w0['t']}")
+    bu = pg.inner_text('#inspect .buildup')
+    check('Build-up: its layers are listed', 'burnt clay brick' in bu and 'plaster' in bu, bu)
+
     check('No page errors', not errs, '; '.join(errs[:3]))
     browser.close()
 

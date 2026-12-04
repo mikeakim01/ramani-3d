@@ -83,6 +83,21 @@ print(json.dumps({{"v": doc.dxfversion, "errors": len(a.errors), "layers": sorte
     check('Dialog: opens again with them filled in', pg.input_value('#drawForm input[name="location"]') == 'Plot 214, Mbweni, Dar es Salaam')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
     check('Dialog: Esc closes it', not pg.is_visible('#drawForm'))
+    pg.click('#drawings'); pg.wait_for_timeout(500)
+    with pg.expect_download(timeout=30000) as d: pg.click('#drawIfc')
+    ifc = d.value
+    ipath = os.path.join(tempfile.gettempdir(), 'ramani-model.ifc'); ifc.save_as(ipath)
+    v = subprocess.run([sys.executable, '-c', f'''
+import ifcopenshell, ifcopenshell.validate, json
+f = ifcopenshell.open({ipath!r}); log = ifcopenshell.validate.json_logger(); ifcopenshell.validate.validate(f, log)
+print(json.dumps({{"schema": f.schema, "issues": len(log.statements), "walls": len(f.by_type("IfcWall")), "doors": len(f.by_type("IfcDoor")), "windows": len(f.by_type("IfcWindow")), "spaces": [s.Name for s in f.by_type("IfcSpace")]}}))
+'''], capture_output=True, text=True)
+    r = json.loads(v.stdout or '{}') if v.returncode == 0 else {}
+    check('IFC: downloads as <project>.ifc', ifc.suggested_filename.endswith('.ifc'), ifc.suggested_filename)
+    check('IFC: valid IFC4 (IfcOpenShell finds no schema issues)', r.get('schema') == 'IFC4' and r.get('issues') == 0, v.stderr[-200:] if v.returncode else f"{r.get('issues')} issues")
+    check('IFC: walls, doors, windows and named rooms', r.get('walls') == 14 and r.get('doors', 0) + r.get('windows', 0) == 19 and 'Living room' in r.get('spaces', []), json.dumps(r)[:200])
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+
     check('No page errors', not errs, '; '.join(errs[:3]))
     browser.close()
 

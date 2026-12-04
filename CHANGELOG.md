@@ -3,7 +3,14 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
-## Unreleased — Drawings: PDF sheets and DXF (4 December 2026)
+## Unreleased — IFC, dimensions and wall build-ups (4 December 2026)
+
+### Added
+- **IFC export for BIM** (the *IFC for BIM* button in Drawings): IFC4 with the site, building and a storey per floor at its level; walls as extruded solids carrying their build-up as a material layer set; openings cut into them and filled by doors (with their swing type) and windows (with sill and head); a floor slab under the outline; each named room as a space with its floor area. Opens in Revit, ArchiCAD, BlenderBIM, Solibri; checked with IfcOpenShell (no schema issues, all geometry builds).
+- **Dimension tool** (K) in the Walls, Doors & windows and Rooms steps: click the two points, then where the line goes. Dimensions snap to walls, read in millimetres at any angle (never upside down), can be selected, moved out or in, deleted and undone, and go onto the PDF sheets and into the DXF.
+- **Wall build-ups**: each wall can be 8" or 6" sandcrete block (external, rendered outside), 6" or 4" block (internal), a tiled wet-room wall, burnt brick, stone, or a gypsum partition. Choosing one sets the thickness; the layers are listed under it and feed the IFC (and the coming bill of quantities). Walls with none chosen use the nearest by thickness.
+
+## Drawings: PDF sheets and DXF (4 December 2026)
 
 ### Added
 - **Drawings** button in the 3D view: floor plans as **PDF drawing sheets** or a **DXF file for CAD**.

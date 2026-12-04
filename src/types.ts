@@ -56,6 +56,8 @@ export interface Wall {
   /** thickness, px */
   t: number
   openings: Opening[]
+  /** build-up (build/walltypes.ts); none: the nearest by thickness */
+  kind?: string
 }
 
 export type RoomType = 'living' | 'bedroom' | 'kitchen' | 'dining' | 'bath' | 'office' | 'corridor' | 'garage' | 'store' | 'other'

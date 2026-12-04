@@ -325,3 +325,12 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Files:** `drawing/plan.ts` (wall outlines by polygon union, door and window symbols, room names and areas, dimension chains), `drawing/pdf.ts` (vector PDF writer, base-14 Helvetica, deflated streams), `drawing/sheet.ts` (paper, scale fitting, border, title block, north arrow, scale bar), `drawing/dxf.ts` (R12 ASCII, NCS layers, mm), `main.ts` (Drawings dialog; `project.sheet` remembers the title block). Depends on `polygon-clipping` (MIT), loaded only when drawing.
 - **Status:** ✅ verified (`drawing.test.ts`; `tests/e2e/drawings.py` 16/16; the demo house and the Mbweni villa read from its PDF, both checked by eye as PDF and DXF).
 
+### F59. IFC export
+- **Files:** `drawing/ifc.ts`. **Status:** ✅ verified (`drawing.test.ts`; `tests/e2e/drawings.py` validates with IfcOpenShell).
+
+### F60. Dimension tool
+- **Files:** `editor.ts` (tool `dim`, `dimSvg`), `model.ts` (`Level.dims`), `drawing/plan.ts` (`alignedDim`), `main.ts` (inspector, delete). **Status:** ✅ verified (`tools.py`, `drawing.test.ts`).
+
+### F61. Wall build-ups
+- **Files:** `build/walltypes.ts`, `types.ts` (`Wall.kind`), `main.ts` (inspector). **Status:** ✅ verified (`tools.py`).
+

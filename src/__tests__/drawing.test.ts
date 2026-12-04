@@ -106,3 +106,45 @@ describe('DXF for CAD', () => {
     expect([...b]).toEqual([0x6d, 0xb2])
   })
 })
+
+describe('placed dimensions', () => {
+  it('appear on the drawing with their length in mm, the figure upright', () => {
+    const p = demo()
+    const lv = p.levels[0]
+    lv.dims = [{ id: 'd1', a: { x: 1, y: 1 }, b: { x: 1, y: 4.25 }, off: -0.6 }, { id: 'd2', a: { x: 6, y: 2 }, b: { x: 2, y: 2 }, off: 0.5 }]
+    const d = planDrawing(lv, p.underlay, { scale: 100 })
+    const t1 = d.texts.find((t) => t.text === '3250')!, t2 = d.texts.find((t) => t.text === '4000')!
+    expect(t1).toBeDefined()
+    expect(t2).toBeDefined()
+    // never upside down
+    for (const t of [t1, t2]) expect(Math.abs(t.rot ?? 0)).toBeLessThanOrEqual(Math.PI / 2 + 1e-6)
+    // the dimension line sits 0.6 m to the side of the measured points
+    expect(d.lines.some((l) => l.layer === 'dim' && Math.abs(l.a.x - 1.6) < 1e-6 && Math.abs(l.b.x - 1.6) < 1e-6)).toBe(true)
+  })
+})
+
+describe('IFC for BIM', () => {
+  it('is IFC4 with a storey, walls with layer sets, openings filled by doors and windows, a slab and spaces', async () => {
+    const { projectIfc, ifcGuid } = await import('../drawing/ifc')
+    const p = demo()
+    const s = projectIfc(p, { project: 'Demo’s house', now: new Date('2026-12-04T12:00:00Z') })
+    expect(s.startsWith('ISO-10303-21;')).toBe(true)
+    expect(s).toContain("FILE_SCHEMA(('IFC4'));")
+    const count = (t: string) => (s.match(new RegExp(`=${t}\\(`, 'g')) ?? []).length
+    const ops = p.levels[0].walls.flatMap((w) => w.openings)
+    expect(count('IFCBUILDINGSTOREY')).toBe(1)
+    expect(count('IFCWALL')).toBe(p.levels[0].walls.length)
+    expect(count('IFCOPENINGELEMENT')).toBe(ops.length)
+    expect(count('IFCRELVOIDSELEMENT')).toBe(ops.length)
+    expect(count('IFCDOOR') + count('IFCWINDOW')).toBe(ops.length)
+    expect(count('IFCSLAB')).toBe(1)
+    expect(count('IFCSPACE')).toBeGreaterThan(3)
+    expect(count('IFCMATERIALLAYERSETUSAGE')).toBeGreaterThan(0)
+    // non-ASCII names are escaped for STEP
+    expect(s).toContain("'Demo\\X2\\2019\\X0\\s house'")
+    // entity numbers are unique and referenced ones exist
+    const ids = new Set([...s.matchAll(/^#(\d+)=/gm)].map((m) => m[1]))
+    for (const m of s.matchAll(/#(\d+)(?!=)/g)) expect(ids.has(m[1])).toBe(true)
+    expect(ifcGuid()).toMatch(/^[0-9A-Za-z_$]{22}$/)
+  })
+})
