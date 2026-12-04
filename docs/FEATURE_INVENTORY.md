@@ -346,3 +346,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Files:** `boq/boq.ts` (measuring from the model, recipes, pricing, totals, materials, CSV), `boq/prices.ts` (price list with sources), `boq/pdf.ts` (A4 bill), `boq/panel.ts` (Cost panel: bill, materials, price list, settings), `main.ts` (Cost button; Ctrl+Z in the 3D view), `model.ts` (`project.boq`).
 - **Status:** ✅ verified (`boq.test.ts` 9; `tests/e2e/cost.py` 15/15; the bill PDF checked by eye).
 
+### F63. Site, rule checks and permit set
+- **Files:** `rules/rules.ts` (standards with sources, the plot, setbacks, coverage, plot ratio, room checks), `rules/panel.ts` (Site & rules panel), `editor.ts` (`flags`, `fitPlan`), `drawing/permit.ts` (site plan, location plan, cover data), `drawing/sheet.ts` (permit set: cover, numbering, 1:100 plans, 1:50 sections, council in the title block), `main.ts` (floor-bar button and badge, Drawings option), `model.ts` (`project.site`).
+- **Status:** ✅ verified (`rules.test.ts` 6; `tests/e2e/rules.py` 18/18; the permit set checked by eye on A2).
+

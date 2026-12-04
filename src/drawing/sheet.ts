@@ -8,6 +8,7 @@ import type { Project } from '../model'
 import { planDrawing, type PlanDrawing, type Weight } from './plan'
 import { stairsOnPlan, underlayOf, levelsByHeight } from '../build/levels'
 import { cutMarks, elevationDrawing, roofPlanDrawing, sectionCuts, sectionDrawing, type ViewDrawing } from './views'
+import { locationPlanDrawing, permitData, plotLabel, sitePlanDrawing } from './permit'
 import { Page, pdfFile, type P } from './pdf'
 
 export type Paper = 'A1' | 'A2' | 'A3' | 'A4'
@@ -41,6 +42,8 @@ export interface SheetOptions {
   roofPlan?: boolean
   elevations?: boolean
   sections?: boolean
+  /** a permit set: cover sheet with the site data and rule checks, location and site plans, sections at 1:50 */
+  permit?: boolean
 }
 
 export const defaultSheetOptions = (p: Project): SheetOptions => ({
@@ -126,7 +129,7 @@ function scaleBar(pg: Page, at: P, scale: number) {
   pg.text({ x: at.x + n * seg, y: at.y + h + 3.4 }, `${n * unit} m`, 1.8, { align: 'center' })
 }
 
-function titleBlock(pg: Page, o: SheetOptions, title: string, scale: number, number: string, page: number, pages: number) {
+function titleBlock(pg: Page, o: SheetOptions, title: string, scale: number, number: string, page: number, pages: number, extra: [string, string][] = []) {
   const [w, h] = PAPERS[o.paper]
   const x0 = w - MARGIN - TB, x1 = w - MARGIN, y0 = MARGIN, y1 = h - MARGIN
   const pad = 3, tw = TB - 2 * pad
@@ -143,6 +146,7 @@ function titleBlock(pg: Page, o: SheetOptions, title: string, scale: number, num
   field('Project', o.project, 4, true, 3)
   field('Client', o.client)
   field('Location', o.location)
+  for (const [k, v] of extra) field(k, v)
   field('Drawing', title, 3.6, true, 2)
   // a row of small boxes: scale, date / drawn, checked / sheet, revision
   const pair = (l1: string, v1: string, l2: string, v2: string) => {
@@ -155,7 +159,7 @@ function titleBlock(pg: Page, o: SheetOptions, title: string, scale: number, num
     y += 12
     rule()
   }
-  pair('Scale', `1:${scale} @ ${o.paper}`, 'Date', o.date)
+  pair('Scale', scale > 0 ? `1:${scale} @ ${o.paper}` : `NTS @ ${o.paper}`, 'Date', o.date)
   pair('Drawn', o.drawnBy, 'Checked', o.checkedBy)
   pair('Sheet', number, 'Revision', o.revision)
   // notes, from the bottom up so the sheet number box stays near the corner
@@ -202,7 +206,7 @@ export interface Sheet { page: Page; title: string; scale: number; number: strin
 
 /** a drawing with its title, ready to place */
 interface Placed { d: PlanDrawing; title: string; note?: string }
-interface SheetSpec { views: Placed[]; scale: number; title: string; number: string; north: boolean }
+interface SheetSpec { views: Placed[]; scale: number; title: string; number: string; north: boolean; nts?: boolean; cover?: boolean }
 
 const sizeMm = (d: PlanDrawing, scale: number) => ({ w: ((d.extent.x1 - d.extent.x0) * 1000) / scale, h: ((d.extent.y1 - d.extent.y0) * 1000) / scale })
 
@@ -236,6 +240,58 @@ function pack(views: ViewDrawing[], scale: number, paper: Paper): ViewDrawing[][
   return out
 }
 
+/** the permit set's cover: site data, the rule checks, the list of drawings and signatures */
+function coverSheet(pg: Page, a: { x0: number; y0: number; x1: number; y1: number }, d: ReturnType<typeof permitData>, list: [string, string, string][]) {
+  const x0 = a.x0 + 6, x1 = a.x1 - 6, mid = (x0 + x1) / 2
+  let y = a.y0 + 14
+  pg.text({ x: x0, y }, 'APPLICATION FOR A BUILDING PERMIT', 6, { bold: true })
+  y += 8
+  pg.text({ x: x0, y }, [d.site.council, plotLabel(d.site)].filter(Boolean).join('  ·  ').toUpperCase(), 3.2)
+  y += 10
+  // site data, left
+  const col = (x: number, title: string) => { pg.text({ x, y }, title, 3, { bold: true }); pg.pen(0.35).line({ x, y: y + 1.6 }, { x: x + (x1 - x0) / 2 - 8, y: y + 1.6 }) }
+  col(x0, 'SITE DATA')
+  col(mid, 'DRAWINGS')
+  let yl = y + 7, yr = y + 7
+  for (const [k, v] of d.rows) {
+    pg.text({ x: x0, y: yl }, k.toUpperCase(), 1.8, { color: [0.35, 0.35, 0.35] })
+    const lines = wrap(pg, v, 2.4, (x1 - x0) / 2 - 50)
+    lines.forEach((l, i) => pg.text({ x: x0 + 42, y: yl + i * 3.6 }, l, 2.4))
+    yl += Math.max(5.2, lines.length * 3.6 + 1.6)
+  }
+  for (const [n, t, sc] of list) {
+    pg.text({ x: mid, y: yr }, n, 2.4, { bold: true })
+    pg.text({ x: mid + 18, y: yr }, t.length > 60 ? `${t.slice(0, 58)}…` : t, 2.4)
+    pg.text({ x: x1, y: yr }, sc, 2.4, { align: 'right' })
+    yr += 5.2
+  }
+  // the rule checks
+  y = Math.max(yl, yr) + 6
+  pg.text({ x: x0, y }, 'COMPLIANCE WITH GN 93 AND GN 80 OF 2018 (Urban Planning Space Standards and Building Regulations)', 3, { bold: true })
+  pg.pen(0.35).line({ x: x0, y: y + 1.6 }, { x: x1, y: y + 1.6 })
+  y += 7
+  const colW = (x1 - x0) / 2
+  const fails = d.checks.filter((c) => c.status !== 'pass'), passes = d.checks.filter((c) => c.status === 'pass')
+  const all = [...fails, ...passes]
+  const per = Math.ceil(all.length / 2)
+  all.forEach((c, i) => {
+    const cx = i < per ? x0 : x0 + colW, cy = y + (i % per) * 4.6
+    const mark = c.status === 'pass' ? 'OK' : c.status === 'warn' ? 'CHECK' : 'NOT MET'
+    pg.text({ x: cx, y: cy }, mark, 2, { bold: true, color: c.status === 'pass' ? [0.1, 0.45, 0.2] : c.status === 'warn' ? [0.7, 0.45, 0] : [0.8, 0, 0] })
+    pg.text({ x: cx + 16, y: cy }, c.title.length > 72 ? `${c.title.slice(0, 70)}…` : c.title, 2.2)
+  })
+  y += per * 4.6 + 8
+  // signatures and the council's stamp
+  const boxes = ['OWNER', `ARCHITECT${d.site.architect ? `: ${d.site.architect.toUpperCase()}` : ''}${d.site.architectReg ? ` (AQRB ${d.site.architectReg})` : ''}`, 'STRUCTURAL ENGINEER (ERB No.)', 'FOR OFFICIAL USE: APPROVED / DATE / STAMP']
+  const bw = (x1 - x0 - 3 * 4) / 4, bh = Math.max(22, a.y1 - 8 - y)
+  boxes.forEach((t, i) => {
+    const bx = x0 + i * (bw + 4)
+    pg.pen(0.3).rect(bx, y, bw, Math.min(bh, 34))
+    wrap(pg, t, 1.8, bw - 4).forEach((l, k) => pg.text({ x: bx + 2, y: y + 4 + k * 2.8 }, l, 1.8, { bold: true }))
+    pg.text({ x: bx + 2, y: y + Math.min(bh, 34) - 3 }, 'Signature and date', 1.6, { color: [0.45, 0.45, 0.45] })
+  })
+}
+
 export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
   const idx = (o.levels.length ? o.levels : p.levels.map((_, i) => i)).filter((i) => p.levels[i]?.walls.length)
   const [w, h] = PAPERS[o.paper]
@@ -243,17 +299,30 @@ export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
   const aw = a.x1 - a.x0 - 16, ah = a.y1 - a.y0 - 34
   const specs: SheetSpec[] = []
   const no = (group: number, k: number) => `${o.numberPrefix}${group * 100 + 1 + k}`
+  // a permit set opens with the cover (site data and checks), the location plan and the site plan
+  if (o.permit && idx.length) {
+    specs.push({ views: [], scale: 0, title: 'COVER SHEET: SITE DATA AND COMPLIANCE', number: `${o.numberPrefix}001`, north: false, cover: true })
+    const loc = fitTo(() => locationPlanDrawing(p), aw, ah, 500)
+    specs.push({ views: [{ d: loc.d, title: 'LOCATION PLAN', note: 'Not to scale' }], scale: loc.scale, title: 'LOCATION PLAN', number: `${o.numberPrefix}002`, north: true, nts: true })
+    const site = fitTo((sc) => sitePlanDrawing(p, sc), aw, ah, o.scale === 'auto' ? 'auto' : Math.max(o.scale, 200))
+    const sc = site.scale < 200 ? 200 : site.scale
+    const sd = sc === site.scale ? site.d : sitePlanDrawing(p, sc)
+    specs.push({ views: [{ d: sd, title: 'SITE PLAN', note: (sd as ViewDrawing).note }], scale: sc, title: 'SITE PLAN', number: `${o.numberPrefix}003`, north: true })
+  }
   // floor plans
   let planScale: number | null = null
+  let planNo = 0
   if (o.plans !== false) for (const li of idx) {
-    const { scale, d } = fitScale(p, li, o)
+    let { scale, d } = fitScale(p, li, o)
+    // a permit set's floor plans are at 1:100 (GN 80, Fourth Schedule) or smaller
+    if (o.permit && scale < 100) ({ scale, d } = fitScale(p, li, { ...o, scale: 100 }))
     planScale ??= scale
-    specs.push({ views: [{ d, title: levelTitle(p.levels[li].name || `Level ${li + 1}`) }], scale, title: levelTitle(p.levels[li].name || `Level ${li + 1}`), number: no(1, specs.length), north: true })
+    specs.push({ views: [{ d, title: levelTitle(p.levels[li].name || `Level ${li + 1}`) }], scale, title: levelTitle(p.levels[li].name || `Level ${li + 1}`), number: no(1, planNo++), north: true })
   }
   // the roof plan
   if (o.roofPlan !== false && p.roof.style !== 'none') {
     const fit = fitTo((s) => roofPlanDrawing(p, { scale: s }) ?? { kind: 'roof' as const, title: '', walls: [], lines: [], arcs: [], texts: [], building: { x0: 0, y0: 0, x1: 1, y1: 1 }, extent: { x0: 0, y0: 0, x1: 1, y1: 1 } }, aw, ah, o.scale === 'auto' ? planScale ?? 'auto' : o.scale)
-    if (fit.d.lines.length) specs.push({ views: [{ d: fit.d, title: 'ROOF PLAN', note: (fit.d as ViewDrawing).note }], scale: fit.scale, title: 'ROOF PLAN', number: no(1, specs.length), north: true })
+    if (fit.d.lines.length) specs.push({ views: [{ d: fit.d, title: 'ROOF PLAN', note: (fit.d as ViewDrawing).note }], scale: fit.scale, title: 'ROOF PLAN', number: no(1, planNo++), north: true })
   }
   // elevations and sections, at the plans' scale where they fit
   const groups: { group: number; make: (s: number) => ViewDrawing[] }[] = []
@@ -261,6 +330,8 @@ export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
   if (o.sections !== false && idx.length) groups.push({ group: 3, make: (s) => sectionCuts(p).map((c) => sectionDrawing(p, c, { scale: s })) })
   for (const g of groups) {
     let scale = o.scale === 'auto' ? planScale ?? 100 : o.scale
+    // a permit set asks for sections at 1:50 (GN 80, Fourth Schedule), where they fit the paper
+    if (o.permit && g.group === 3) { const v50 = g.make(50); if (v50.every((v) => { const z = sizeMm(v, 50); return z.w <= aw && z.h + 18 <= ah })) scale = 50 }
     let views = g.make(scale)
     // too big for the sheet even alone: the next scale down
     while (o.scale === 'auto' && views.some((v) => { const z = sizeMm(v, scale); return z.w > aw || z.h + 18 > ah }) && scale < 1000) {
@@ -273,18 +344,31 @@ export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
     })
   }
 
+  const permit = o.permit ? permitData(p) : null
+  const extra: [string, string][] = permit ? [['Council', permit.site.council]] : []
+  const opts = permit && !o.location ? { ...o, location: plotLabel(permit.site) } : o
   return specs.map((sp, n) => {
     const pg = new Page(w, h)
     // border
     pg.pen(0.5).rect(MARGIN, MARGIN, w - 2 * MARGIN, h - 2 * MARGIN)
     pg.pen(0.25).rect(BIND, MARGIN, w - MARGIN - BIND - TB, h - 2 * MARGIN)
+    if (sp.cover && permit) {
+      coverSheet(pg, a, permit, specs.map((x) => [x.number, x.title, x.nts ? 'NTS' : x.scale > 0 ? `1:${x.scale}` : '—']))
+      titleBlock(pg, opts, sp.title, 0, sp.number, n + 1, specs.length, extra)
+      return { page: pg, title: sp.title, scale: 0, number: sp.number }
+    }
     if (sp.views.length === 1) {
       // one drawing, centred in the area above its title
       const { d, title, note } = sp.views[0]
       const z = sizeMm(d, sp.scale)
       const cx = (a.x0 + a.x1) / 2, top = a.y0 + 8 + Math.max(0, (a.y1 - a.y0 - 34 - z.h) / 2)
       placePlan(pg, d, sp.scale, { x: cx - z.w / 2, y: top })
-      viewTitle(pg, cx, Math.min(top + z.h + 12, a.y1 - 14), title, sp.scale, note)
+      if (sp.nts) {
+        const tw = pg.measure(title, 4.5, true), ty = Math.min(top + z.h + 12, a.y1 - 14)
+        pg.text({ x: cx, y: ty }, title, 4.5, { align: 'center', bold: true })
+        pg.pen(0.5).line({ x: cx - tw / 2, y: ty + 1.6 }, { x: cx + tw / 2, y: ty + 1.6 })
+        pg.text({ x: cx, y: ty + 7 }, 'NOT TO SCALE', 2.5, { align: 'center' })
+      } else viewTitle(pg, cx, Math.min(top + z.h + 12, a.y1 - 14), title, sp.scale, note)
     } else {
       const cols = sp.views.length > 1 && sp.views.every((v) => sizeMm(v.d, sp.scale).w <= (a.x1 - a.x0 - 8) / 2 - 6) ? 2 : 1
       const rows = Math.ceil(sp.views.length / cols)
@@ -299,8 +383,8 @@ export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
       })
     }
     if (sp.north) northArrow(pg, { x: a.x1 - 14, y: a.y0 + 16 }, o.north)
-    scaleBar(pg, { x: a.x0 + 6, y: a.y1 - 12 }, sp.scale)
-    titleBlock(pg, o, sp.title, sp.scale, sp.number, n + 1, specs.length)
+    if (!sp.nts) scaleBar(pg, { x: a.x0 + 6, y: a.y1 - 12 }, sp.scale)
+    titleBlock(pg, opts, sp.title, sp.nts ? 0 : sp.scale, sp.number, n + 1, specs.length, extra)
     return { page: pg, title: sp.title, scale: sp.scale, number: sp.number }
   })
 }

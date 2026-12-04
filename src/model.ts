@@ -13,6 +13,7 @@ import { wallBounds } from './geometry'
 import type { SheetOptions } from './drawing/sheet'
 import type { Stair } from './build/levels'
 import type { BoqSettings } from './boq/boq'
+import type { Site } from './rules/rules'
 import { normaliseEnv, type Environment } from './env/model'
 
 export type { PlanPx }
@@ -96,6 +97,8 @@ export interface Project {
   sheet?: Partial<Omit<SheetOptions, 'levels' | 'date' | 'project'>>
   /** the bill of quantities: the project's own prices, rates and settings */
   boq?: BoqSettings
+  /** the plot and its details, for the rule checks and the permit drawings */
+  site?: Partial<Site>
 }
 
 export const FILE_APP = 'ramani3d'

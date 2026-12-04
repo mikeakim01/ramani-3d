@@ -3,6 +3,7 @@ import { level, wallsToMetres, type DimLine, type Level, type Project } from './
 import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
 import { freeStretch } from './geometry'
 import { levelAbove, levelBelow, newStair, stairShape, storeyRise, underlayOf, type Stair } from './build/levels'
+import type { Finding } from './rules/rules'
 
 export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'stair' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
@@ -175,6 +176,21 @@ export class Editor {
     this.ty = (H - h * this.z) / 2
     this.apply()
   }
+  /** show a plan area (metres), with the drawing, on screen */
+  fitPlan(b: { x0: number; y0: number; x1: number; y1: number }) {
+    if (!this.p) return
+    const W = this.el.clientWidth || 600, H = this.el.clientHeight || 400
+    const { w, h } = this.ul
+    // in drawing pixels, together with the drawing itself
+    const px0 = Math.min(0, (b.x0 - this.ox) / this.m), py0 = Math.min(0, (b.y0 - this.oy) / this.m)
+    const px1 = Math.max(w, (b.x1 - this.ox) / this.m), py1 = Math.max(h, (b.y1 - this.oy) / this.m)
+    this.autoFit = false
+    this.z = Math.min(W / (px1 - px0), H / (py1 - py0)) * 0.9
+    this.tx = (W - (px1 - px0) * this.z) / 2 - px0 * this.z
+    this.ty = (H - (py1 - py0) * this.z) / 2 - py0 * this.z
+    this.apply()
+    this.render()
+  }
   zoomBy(f: number, cx = this.el.clientWidth / 2, cy = this.el.clientHeight / 2) {
     this.autoFit = false
     const nz = Math.max(0.08, Math.min(12, this.z * f))
@@ -239,6 +255,8 @@ export class Editor {
     for (const st of this.lv.stairs ?? []) parts.push(this.stairSvg(st, this.sel?.kind === 'stair' && this.sel.id === st.id))
     const bi = levelBelow(this.p, this.p.active)
     if (bi !== undefined) for (const st of this.p.levels[bi].stairs ?? []) parts.push(this.stairSvg(st, false, false, bi))
+    parts.push('</g><g class="flags">')
+    if (this.flags) parts.push(this.flagsSvg())
     parts.push('</g><g class="dims">')
     for (const dl of this.lv.dims ?? []) parts.push(this.dimSvg(dl, this.sel?.kind === 'dim' && this.sel.id === dl.id))
     parts.push('</g>')
@@ -1083,6 +1101,46 @@ export class Editor {
 
   /** short message for the status line */
   onHint: (text: string) => void = () => {}
+
+  /**
+   * Rule checks shown on the plan: the plot and its building lines on the ground floor
+   * (a boundary the house is too close to in red), and rooms that fail, hatched in red with
+   * what is wrong.
+   */
+  flags: { findings: Finding[]; plot: Pt[] | null; buildLine: Pt[] | null; ground: number } | null = null
+  private flagsSvg() {
+    const f = this.flags!, sw = this.u, li = this.p.active
+    const out: string[] = []
+    const pts = (ps: Pt[]) => ps.map((q) => `${q.x},${q.y}`).join(' ')
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    if (li === f.ground && f.plot) {
+      out.push(`<polygon class="fl-plot" points="${pts(f.plot)}" stroke-width="${2.2 * sw}"/>`)
+      if (f.buildLine) out.push(`<polygon class="fl-line" points="${pts(f.buildLine)}" stroke-width="${1.2 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}"/>`)
+      for (const x of f.findings) if (x.side) {
+        const bad = x.status === 'fail'
+        if (bad) out.push(`<line class="fl-bad" x1="${x.side.a.x}" y1="${x.side.a.y}" x2="${x.side.b.x}" y2="${x.side.b.y}" stroke-width="${4 * sw}"/>`)
+        const m = { x: (x.side.a.x + x.side.b.x) / 2, y: (x.side.a.y + x.side.b.y) / 2 }
+        out.push(`<text class="fl-text${bad ? ' bad' : ''}" x="${m.x}" y="${m.y}" font-size="${11 * sw}" stroke-width="${3 * sw}" text-anchor="middle" dy="${-5 * sw}">${esc(x.title)}</text>`)
+      }
+    }
+    // failing rooms on this floor, each once, with everything wrong with it
+    const byRoom = new Map<string, Finding[]>()
+    for (const x of f.findings) if (x.room && x.level === li && x.status === 'fail') {
+      const k = `${x.room.label.x},${x.room.label.y}`
+      byRoom.set(k, [...(byRoom.get(k) ?? []), x])
+    }
+    for (const xs of byRoom.values()) {
+      const r = xs[0].room!
+      out.push(`<g class="fl-room">${r.rects.map((q) => `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}"/>`).join('')}</g>`)
+      xs.forEach((x, i) => out.push(`<text class="fl-text bad" x="${r.label.x}" y="${r.label.y}" font-size="${11 * sw}" stroke-width="${3 * sw}" text-anchor="middle" dy="${(22 + i * 14) * sw}">⚠ ${esc(x.title)}</text>`))
+    }
+    for (const x of f.findings) if (!x.room && !x.side && x.level === li && x.status === 'fail' && f.plot) {
+      // a floor-wide finding (room height): at the plot's front corner
+      const q = f.plot[0]
+      out.push(`<text class="fl-text bad" x="${q.x}" y="${q.y}" font-size="${11 * sw}" stroke-width="${3 * sw}" dy="${18 * sw}">⚠ ${esc(x.title)}</text>`)
+    }
+    return out.join('')
+  }
 
   /** a new stair from its foot `a` towards q (quarter turns; Shift: 15° steps) */
   private stairGhost(a: Pt, q: Pt, free: boolean): Stair {

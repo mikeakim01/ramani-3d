@@ -764,3 +764,36 @@ td:last-child { text-align: right; padding-left: 12px }
 .boq-check input { width: 18px; height: 18px; accent-color: var(--rosso) }
 .boq-prices td:nth-child(4) { text-align: left; white-space: normal; font-size: 12.5px; color: var(--mute) }
 .boq-mats td:nth-child(2) { text-align: right; white-space: nowrap }
+
+/* rule checks on the plan */
+.overlay .flags { pointer-events: none }
+.overlay .fl-plot { fill: none; stroke: #1a7f37 }
+.overlay .fl-line { fill: none; stroke: #1a7f37; opacity: .8 }
+.overlay .fl-bad { stroke: #d60000 }
+.overlay .fl-room rect { fill: rgb(214 0 0 / 0.16); stroke: none }
+.overlay .fl-text { fill: #1a7f37; stroke: #fff; paint-order: stroke; font-weight: 800 }
+.overlay .fl-text.bad { fill: #d60000 }
+
+.floorbar .fb-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: #1a7f37; color: #fff; font-size: 11px }
+.floorbar .fb-badge.bad { background: #d60000 }
+.rules-card { width: min(1100px, 100%) }
+.rules-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; max-height: 62dvh; overflow: auto }
+.rules-form, .rules-res { display: grid; gap: 10px; align-content: start }
+.rules-h { font: 700 12px var(--font); text-transform: uppercase; letter-spacing: .1em; margin: 6px 0 0 }
+.rules-std { font-size: 13px !important }
+.rules-tally { font-weight: 800; font-size: 17px !important }
+.rules-tally.bad { color: #d60000 }
+.rules-tally.ok { color: #1a7f37 }
+.rules-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
+.rules-list li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 6px 8px; border-left: 3px solid var(--line); background: color-mix(in srgb, var(--line) 25%, transparent) }
+.rules-list li > div { display: grid; gap: 2px; font-size: 13px }
+.rules-list li b { font-size: 14px }
+.rules-list li small { color: var(--mute); font-size: 11.5px }
+.rules-list .rs-icon { font-weight: 900; text-align: center }
+.rules-list .rs-fail { border-left-color: #d60000; cursor: pointer }
+.rules-list .rs-fail .rs-icon { color: #d60000 }
+.rules-list .rs-pass .rs-icon { color: #1a7f37 }
+.rules-list .rs-warn { border-left-color: #c77700 }
+.rules-list .rs-warn .rs-icon { color: #c77700 }
+.rules-card .draw-grid input[type='number'] { font-size: 16px }
+@media (max-width: 820px) { .rules-cols { grid-template-columns: 1fr } }

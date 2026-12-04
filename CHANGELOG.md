@@ -3,6 +3,17 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Site, rule checks and the permit set (4 December 2026)
+
+### Added
+- **Site & rules** (button in the floor bar, and in Drawings): the plot — frontage and depth, which side the road is on, where the house sits on it, the planning class (high, medium, low or super-low density, or the plot's own conditions), the ground floor's height above the ground — and its details for the permit drawings: council (Dar es Salaam City Council (Ilala), Kinondoni, Ubungo, Temeke, Kigamboni or any other), plot, block, area, title number, owner, road and its width, neighbouring plots, coordinates, architect and AQRB number. Saved with the project and undoable.
+- **Rule checks**, each naming the regulation it comes from:
+  - Urban Planning (Planning Space Standards) Regulations 2018 (GN 93): front, side and rear setbacks for the planning class, plot coverage, plot ratio and storeys.
+  - Urban Planning (Building) Regulations 2018 (GN 80): main buildings 1.5 m from side boundaries (reg. 73); living and sleeping rooms at least 3.0 m high and 9.0 m² (reg. 75); doors and windows to the open air of an eighth of the floor area (reg. 76); a quarter of each room's walls on the outside (reg. 72); bathrooms and WCs with a window (reg. 78); the ground floor 30 cm above the ground.
+- **Flags on the plan** while the checks are shown: the plot boundary and building lines on the ground floor, a boundary the house is too close to in red with the distance, failing rooms hatched red with what is wrong; a badge on the floor bar with the number to fix. Clicking a failure goes to its floor.
+- **Permit set** (Drawings → Permit set): a cover sheet (A-001) with the site data, the rule checks (OK / NOT MET / CHECK), the list of drawings and boxes for the owner's, architect's, engineer's signatures and the council's stamp; a location plan (A-002, a sketch of the plot, its neighbours and the road, not to scale); the site plan at 1:200 (A-003: plot boundary with its sizes, the house filled, the roof edge and building lines dashed, the setbacks dimensioned, the road, neighbouring plot numbers, plot area); then floor plans at 1:100, the roof plan, elevations and sections at 1:50 where they fit, as GN 80's Fourth Schedule asks. Title blocks carry the council and plot.
+- Tests: `rules.test.ts` (6) and `tests/e2e/rules.py` (18).
+
 ## Cost estimate: bill of quantities in TZS (4 December 2026)
 
 ### Added

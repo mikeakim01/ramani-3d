@@ -48,7 +48,7 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 
 | # | Issue | Severity | Evidence | Planned |
 |---|---|---|---|---|
-| D1 | No site or location plan yet (plot boundary, setbacks, access road). | High (permits need them) | — | Next: with the plot and the rule checks (section 4). |
+| D1 | The plot is a rectangle placed square to the house; irregular or angled plots can't be drawn yet, and the location plan is a sketch (no survey map or GIS). | Medium | `rules.ts` plotCorners, `permit.ts`. | Plot corners from the survey plan or coordinates. |
 | D8 | Elevations and sections show the main roof only: the entrance canopy, steps, plinth and external finishes (render, tiles) aren't drawn, and walls are lines without hatching. The roof is built on the top floor's footprint, so a lower part of the house that sticks out has no roof of its own. | Medium | `views.ts`, `roof.ts` footprint. | Roofs per floor; finishes with the bill of quantities. |
 | D9 | Section cuts are chosen automatically (two, straight across); they can't yet be moved or added. | Low | `sectionCuts`. | A section tool on the plan. |
 | D2 | Dimensions are drawn as lines and text, not CAD dimension objects, so they don't update when the DXF is edited. | Medium | `dxf.ts`. | Move the DXF to R2000+ with DIMENSION entities and hatching. |
@@ -57,6 +57,14 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | D6 | Stairs have no handrails or balustrades, in 3D or on the drawings, and the hole in the slab above has no guard rail. A stair through a wall is not flagged. | Medium | `levels.ts`, `viewer.ts`. | With the rule checks (section 4). |
 | D7 | Stairs are straight or U-turn only; no L-shaped, winder or spiral stairs, and no external stairs. | Low | `stairShape`. | Later. |
 | D5 | IFC doors and windows are simple panels (no frames or leaves), and spaces are the clear floor between walls. | Low | `ifc.ts`. | With door and window families. |
+
+## Rules and permits
+
+| # | Issue | Severity | Evidence | Planned |
+|---|---|---|---|---|
+| P1 | The GN 93 figures (setbacks, coverage, plot ratio by density) were read from the gazette PDF whose table cells are split across lines; check them against a clean copy of the gazette before relying on them. Plot size bands follow the same table. | Medium | `rules.ts` DENSITIES. | Owner or a planner to confirm. |
+| P2 | Not checked: parking, fire escape and travel distances, stair dimensions in law, accessibility, septic tank and soak-pit distances, building height near airports, and each council's own by-laws. | Medium | — | Add as the councils' checklists are gathered. |
+| P3 | The council names offered are a list to pick from or type over; check the council's current name and its submission rules (number of copies, paper, fees) before submitting. | Low | `COUNCILS`. | — |
 
 ## Cost estimate
 

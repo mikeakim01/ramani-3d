@@ -51,6 +51,9 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   const opts: { furniture: boolean; underlay: boolean; labels: boolean } = { furniture: true, underlay: false, labels: true }
   /** 3D: show floors up to this one (undefined: all, with the roof) */
   let showUpTo: number | undefined
+  /** rule-check flags on the plan, and the open Site & rules panel */
+  let flagsOn = false
+  let rulesPanel: { refresh(): void } | null = null
   type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
   let stages: Stage[] = []
   let lastMatch: { score: number; best: string; tries: number } | null = null
@@ -315,6 +318,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     ;($('redo') as HTMLButtonElement).disabled = !ps.canRedo
     if (step >= 2 && step <= 7) { renderPanel(); renderFloorBar() }
     if (step === 8) { buildModel(false); if (hudWired) syncRoofHud() }
+    if (flagsOn) void updateFlags().then(() => { if (step >= 2 && step <= 7) renderFloorBar() })
+    if (document.getElementById('rulesDlg')) rulesPanel?.refresh()
   }
 
   // ------------------------------------------------------------------ floors
@@ -335,6 +340,32 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     persist()
     status(`Editing the ${P().levels[i].name.toLowerCase() || 'floor'}.`)
   }
+  // ------------------------------------------------------------------ site & rules
+  async function updateFlags() {
+    if (!flagsOn) { if (editor.flags) { editor.flags = null; editor.render() } return }
+    const r = await import('./rules/rules')
+    const s = r.siteOf(P())
+    editor.flags = { findings: r.checkProject(P()), plot: r.plotCorners(P(), s), buildLine: r.buildingLine(P(), s), ground: levelsByHeight(P()).find((i) => P().levels[i].walls.length) ?? 0 }
+    editor.render()
+  }
+  async function openRulesPanel() {
+    const { openRules } = await import('./rules/panel')
+    rulesPanel = openRules({
+      project: P,
+      commit: (l) => commit(l),
+      showOnPlan: (on) => {
+        const first = on && !flagsOn
+        flagsOn = on
+        void updateFlags().then(() => {
+          if (step >= 2 && step <= 7) renderFloorBar()
+          // the plot is bigger than the drawing: bring it into view
+          const pl = editor.flags?.plot
+          if (first && pl) editor.fitPlan({ x0: Math.min(...pl.map((q) => q.x)) - 1, y0: Math.min(...pl.map((q) => q.y)) - 1, x1: Math.max(...pl.map((q) => q.x)) + 1, y1: Math.max(...pl.map((q) => q.y)) + 1 })
+        })
+      },
+      goToFloor: (li) => switchFloor(li),
+    })
+  }
   function renderFloorBar() {
     const bar = $('floorBar')
     bar.hidden = !(step >= 4 && step <= 6)
@@ -353,7 +384,18 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     set.type = 'button'
     set.onclick = () => floorSettings()
     const lab = el('span', 'fb-label', 'Floor')
-    bar.append(lab, sel, add, set)
+    const rules = el('button', `btn-line sm${flagsOn ? ' on' : ''}`, 'Site & rules') as HTMLButtonElement
+    rules.type = 'button'
+    rules.id = 'rulesBtn'
+    rules.title = 'The plot, setbacks, coverage, room sizes and windows, checked against the planning and building regulations'
+    rules.onclick = () => void openRulesPanel()
+    if (flagsOn && editor.flags) {
+      const n = editor.flags.findings.filter((f) => f.status === 'fail').length
+      const b = el('span', `fb-badge${n ? ' bad' : ''}`, n ? String(n) : '✓')
+      b.title = n ? `${n} rule${n === 1 ? '' : 's'} not met` : 'All rules met'
+      rules.append(b)
+    }
+    bar.append(lab, sel, add, set, rules)
   }
   /** a small dialog: title, intro, body, and buttons; resolves with the button pressed */
   function dialog(titleText: string, intro: string, body: HTMLElement[], buttons: { label: string; value: string; red?: boolean }[]): Promise<string | null> {
@@ -1331,6 +1373,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     dfield<HTMLSelectElement>('north').value = String(o.north)
     for (const k of ['dims', 'rooms', 'areas'] as const) dfield<HTMLInputElement>(k).checked = o[k]
     for (const k of ['plans', 'roofPlan', 'elevations', 'sections'] as const) dfield<HTMLInputElement>(k).checked = o[k] !== false
+    dfield<HTMLInputElement>('permit').checked = !!o.permit
     // a roof plan needs a roof
     dfield<HTMLInputElement>('roofPlan').disabled = P().roof.style === 'none'
     dfield<HTMLInputElement>('roofPlan').parentElement!.title = P().roof.style === 'none' ? 'Choose a roof in the 3D view first' : ''
@@ -1366,13 +1409,14 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       roofPlan: dfield<HTMLInputElement>('roofPlan').checked,
       elevations: dfield<HTMLInputElement>('elevations').checked,
       sections: dfield<HTMLInputElement>('sections').checked,
+      permit: dfield<HTMLInputElement>('permit').checked,
       levels: [...drawForm.querySelectorAll<HTMLInputElement>('input[name="lv"]:checked')].map((i) => Number(i.value)),
     }
     if (!o.project) o.project = base.project
     return o
   }
   function rememberDrawing(o: Awaited<ReturnType<typeof drawOptions>>) {
-    const keep = { client: o.client, location: o.location, drawnBy: o.drawnBy, checkedBy: o.checkedBy, numberPrefix: o.numberPrefix, revision: o.revision, paper: o.paper, scale: o.scale, north: o.north, dims: o.dims, rooms: o.rooms, areas: o.areas, plans: o.plans, roofPlan: o.roofPlan, elevations: o.elevations, sections: o.sections }
+    const keep = { client: o.client, location: o.location, drawnBy: o.drawnBy, checkedBy: o.checkedBy, numberPrefix: o.numberPrefix, revision: o.revision, paper: o.paper, scale: o.scale, north: o.north, dims: o.dims, rooms: o.rooms, areas: o.areas, plans: o.plans, roofPlan: o.roofPlan, elevations: o.elevations, sections: o.sections, permit: o.permit }
     if (JSON.stringify(keep) !== JSON.stringify(P().sheet ?? {})) { P().sheet = keep; commit('Drawing details') }
   }
   /** say what scale each floor will print at */
@@ -1381,8 +1425,12 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     const o = await drawOptions()
     const idx = o.levels.length ? o.levels : P().levels.map((_, i) => i).filter((i) => P().levels[i].walls.length)
     if (!idx.length) { $('drawFit').textContent = 'There are no walls to draw yet.'; return }
-    const fits = o.plans !== false ? idx.map((i) => `${P().levels[i].name || `Level ${i + 1}`} at 1:${fitScale(P(), i, o).scale}`) : []
+    const fits = o.plans !== false ? idx.map((i) => `${P().levels[i].name || `Level ${i + 1}`} at 1:${o.permit ? Math.max(100, fitScale(P(), i, o).scale) : fitScale(P(), i, o).scale}`) : []
     const more = [o.roofPlan !== false && P().roof.style !== 'none' ? 'the roof plan' : '', o.elevations !== false ? 'four elevations' : '', o.sections !== false ? 'two sections' : ''].filter(Boolean)
+    if (o.permit) {
+      more.unshift('a cover sheet with the site data and rule checks', 'the location plan', 'the site plan at 1:200')
+      if (!P().site?.entered) more.push('(enter the plot in Site & rules first: an assumed plot is used until then)')
+    }
     $('drawFit').textContent = !fits.length && !more.length ? 'Choose at least one drawing.'
       : `On ${o.paper}: ${[fits.length ? `${fits.length === 1 ? 'the plan' : `${fits.length} floor plans`} (${fits.join(', ')})` : '', ...more].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
   }
@@ -1421,6 +1469,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       said(await saveFile(`${slug()}.ifc`, new Blob([ifc], { type: 'application/x-step' })), 'IFC model (IFC4)')
     } catch (err) { console.error(err); status('The IFC model couldn’t be made.') }
   }
+  $('drawSite').onclick = () => void openRulesPanel()
   const closeDrawings = () => { $('drawDlg').hidden = true; $('drawings').focus() }
   $('drawClose').onclick = closeDrawings
   // Esc from anywhere in the dialog, fields included
