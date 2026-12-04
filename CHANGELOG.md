@@ -3,6 +3,18 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Elevations, sections and roof plans (4 December 2026)
+
+### Added
+- **Elevations**: all four sides, drawn from the model with hidden lines removed: walls of every floor, slab edges between floors, windows (frames, panes, louvres, projecting sills) and doors seen face on, and the roof (hip, gable with its gable ends, mono-pitch or flat with parapet). Named by the compass from the sheet's north arrow. Each has finished floor levels, wall plate and ridge marked (±0.000, +2.950 …) and a floor-to-floor height chain.
+- **Sections**: A–A across the house and B–B down it, placed to miss walls running along the cut and to go through a stair where there is one. Walls, slabs, steps and the roof are shown cut (solid), with sill and head lines at windows and doors, the ceiling under a sloping roof, room names, and everything beyond seen as in an elevation. The cut lines, letters and arrows are marked on the ground floor plan.
+- **Roof plan**: the roof's edges, ridges and hips from above, the walls below dashed, a fall arrow on every slope with its pitch, the ridge level, the overall eaves size and the overhang dimensioned.
+- **Roof pitch and eaves** in the 3D view (next to Roof): pitch 8°–40° (usual: 25°, 8° for a mono-pitch) and eaves 300–1200 mm. Saved with the project and undoable; the 3D roof and every drawing use them.
+- **Drawings dialog**: choose floor plans, roof plan, elevations and sections. Sheets are numbered A-1xx (plans and roof), A-2xx (elevations) and A-3xx (sections), two views to a page when they fit at the plans' scale. The DXF has them too, beside the plans, on layers A-ROOF-OTLN, A-ELEV-OTLN, A-SECT-MCUT and A-SECT-BYND. Files are now named …-drawings.pdf / .dxf.
+
+### Changed
+- The roof is one shared shape (`roofGeometry`) for the 3D model and the drawings.
+
 ## Floors and stairs (4 December 2026)
 
 ### Added

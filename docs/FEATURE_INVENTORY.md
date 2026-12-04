@@ -338,3 +338,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Files:** `build/levels.ts` (storey heights, stairs, adding and aligning floors, footprints), `editor.ts` (Stair tool U, per-floor drawings, UP/DN), `main.ts` (floor bar, Add floor and Floor settings dialogs, stair inspector, 3D Show picker), `viewer.ts` (floors at their levels, slabs with stair holes, steps, walk-mode climbing), `env/ui/Studio.tsx` (Floor picker), `drawing/plan.ts`, `dxf.ts`, `ifc.ts` (stairs).
 - **Status:** ✅ verified (`levels.test.ts`, `drawing.test.ts`, `tests/e2e/floors.py` 27/27; the two-floor IFC validated with IfcOpenShell).
 
+### F61. Elevations, sections and roof plan
+- **Files:** `drawing/views.ts` (hidden-line painting with polygon clipping, `elevationDrawing`, `sectionCuts`, `sectionDrawing`, `roofPlanDrawing`, `cutMarks`), `roof.ts` (`roofGeometry`, pitch and overhang), `drawing/sheet.ts` (packing views onto sheets, numbering), `drawing/dxf.ts` (view layers), `main.ts` (Drawings dialog choices; roof pitch and eaves in the 3D view).
+- **Status:** ✅ verified (`drawing.test.ts`: widths, hidden walls, levels, ridge height, cuts, sheet numbering, DXF layers; `tests/e2e/drawings.py` 24/24; hip, gable, mono-pitch and flat sets checked by eye).
+

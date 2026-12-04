@@ -311,7 +311,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     ;($('undo') as HTMLButtonElement).disabled = !ps.canUndo
     ;($('redo') as HTMLButtonElement).disabled = !ps.canRedo
     if (step >= 2 && step <= 7) { renderPanel(); renderFloorBar() }
-    if (step === 8) buildModel(false)
+    if (step === 8) { buildModel(false); if (hudWired) syncRoofHud() }
   }
 
   // ------------------------------------------------------------------ floors
@@ -1176,7 +1176,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     if (!viewer) return
     const d = doorsOut.find((x) => x.openingId === P().entrance?.openingId)
     if (showUpTo !== undefined && !P().levels[showUpTo]) showUpTo = undefined
-    viewer.build(P(), rooms, { ...opts, roof: P().roof.style, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null, upTo: showUpTo }, frame)
+    viewer.build(P(), rooms, { ...opts, roof: P().roof.style, roofOpts: { pitch: P().roof.pitch, overhang: P().roof.overhang }, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null, upTo: showUpTo }, frame)
     // the floor picker in the 3D view: all floors, or up to one of them (to look inside)
     const order = levelsByHeight(P()).filter((i) => P().levels[i].walls.length)
     $('floorShowWrap').hidden = order.length < 2
@@ -1230,12 +1230,21 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       }
     }
     if (!hudWired) wireHud()
-    ;($('roof') as HTMLSelectElement).value = P().roof.style
+    syncRoofHud()
     ;($('height') as HTMLSelectElement).value = String(lv().wallHeight)
     rooms = findRooms(roomPlan())
     refreshCandidates()
     requestAnimationFrame(() => { viewer!.resize(); buildModel(true) })
     status(P().entrance ? 'Press Walk in to start at the front door.' : 'Press Walk in to explore inside.')
+  }
+  /** the roof controls show what the project has; pitch only for sloping roofs */
+  function syncRoofHud() {
+    const r = P().roof
+    ;($('roof') as HTMLSelectElement).value = r.style
+    $('pitchWrap').hidden = r.style === 'none' || r.style === 'flat'
+    $('ohWrap').hidden = r.style === 'none' || r.style === 'flat'
+    ;($('roofPitch') as HTMLSelectElement).value = r.pitch === undefined ? '' : String(r.pitch)
+    ;($('roofOh') as HTMLSelectElement).value = String(r.overhang ?? 0.45)
   }
   function wireHud() {
     hudWired = true
@@ -1263,11 +1272,18 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     const roofSel = $('roof') as HTMLSelectElement
     roofSel.replaceChildren(...ROOF_STYLES.map((r) => new Option(r.label, r.id)))
     roofSel.onchange = () => {
-      // the roof is part of the project: saved, and undoable
-      P().roof = { style: roofSel.value as RoofStyle }
+      // the roof is part of the project: saved, and undoable (pitch and eaves are kept)
+      P().roof = { ...P().roof, style: roofSel.value as RoofStyle }
+      syncRoofHud()
       commit('Change roof')
       if (P().roof.style !== 'none' && v.mode === 'orbit') status('Roof on. Choose “No roof” to look inside again.')
     }
+    $('roofPitch').onchange = (e) => {
+      const v2 = (e.target as HTMLSelectElement).value
+      P().roof = { ...P().roof, pitch: v2 ? Number(v2) : undefined }
+      commit(v2 ? `Roof pitch ${v2}°` : 'Usual roof pitch')
+    }
+    $('roofOh').onchange = (e) => { P().roof = { ...P().roof, overhang: Number((e.target as HTMLSelectElement).value) }; commit('Roof eaves') }
     $('height').onchange = (e) => { lv().wallHeight = parseFloat((e.target as HTMLSelectElement).value); commit('Wall height') }
     $('editPlan').onclick = () => goStep(7)
     $('envBtn').onclick = () => void openEnvStudio()
@@ -1307,6 +1323,10 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     dfield<HTMLSelectElement>('scale').value = String(o.scale)
     dfield<HTMLSelectElement>('north').value = String(o.north)
     for (const k of ['dims', 'rooms', 'areas'] as const) dfield<HTMLInputElement>(k).checked = o[k]
+    for (const k of ['plans', 'roofPlan', 'elevations', 'sections'] as const) dfield<HTMLInputElement>(k).checked = o[k] !== false
+    // a roof plan needs a roof
+    dfield<HTMLInputElement>('roofPlan').disabled = P().roof.style === 'none'
+    dfield<HTMLInputElement>('roofPlan').parentElement!.title = P().roof.style === 'none' ? 'Choose a roof in the 3D view first' : ''
     const box = $('drawLevels')
     box.querySelectorAll('label').forEach((l) => l.remove())
     P().levels.forEach((l, i) => {
@@ -1335,13 +1355,17 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       dims: dfield<HTMLInputElement>('dims').checked,
       rooms: dfield<HTMLInputElement>('rooms').checked,
       areas: dfield<HTMLInputElement>('areas').checked,
+      plans: dfield<HTMLInputElement>('plans').checked,
+      roofPlan: dfield<HTMLInputElement>('roofPlan').checked,
+      elevations: dfield<HTMLInputElement>('elevations').checked,
+      sections: dfield<HTMLInputElement>('sections').checked,
       levels: [...drawForm.querySelectorAll<HTMLInputElement>('input[name="lv"]:checked')].map((i) => Number(i.value)),
     }
     if (!o.project) o.project = base.project
     return o
   }
   function rememberDrawing(o: Awaited<ReturnType<typeof drawOptions>>) {
-    const keep = { client: o.client, location: o.location, drawnBy: o.drawnBy, checkedBy: o.checkedBy, numberPrefix: o.numberPrefix, revision: o.revision, paper: o.paper, scale: o.scale, north: o.north, dims: o.dims, rooms: o.rooms, areas: o.areas }
+    const keep = { client: o.client, location: o.location, drawnBy: o.drawnBy, checkedBy: o.checkedBy, numberPrefix: o.numberPrefix, revision: o.revision, paper: o.paper, scale: o.scale, north: o.north, dims: o.dims, rooms: o.rooms, areas: o.areas, plans: o.plans, roofPlan: o.roofPlan, elevations: o.elevations, sections: o.sections }
     if (JSON.stringify(keep) !== JSON.stringify(P().sheet ?? {})) { P().sheet = keep; commit('Drawing details') }
   }
   /** say what scale each floor will print at */
@@ -1350,8 +1374,10 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     const o = await drawOptions()
     const idx = o.levels.length ? o.levels : P().levels.map((_, i) => i).filter((i) => P().levels[i].walls.length)
     if (!idx.length) { $('drawFit').textContent = 'There are no walls to draw yet.'; return }
-    const fits = idx.map((i) => `${P().levels[i].name || `Level ${i + 1}`} at 1:${fitScale(P(), i, o).scale}`)
-    $('drawFit').textContent = `${idx.length === 1 ? 'One sheet' : `${idx.length} sheets`} on ${o.paper}: ${fits.join(', ')}.`
+    const fits = o.plans !== false ? idx.map((i) => `${P().levels[i].name || `Level ${i + 1}`} at 1:${fitScale(P(), i, o).scale}`) : []
+    const more = [o.roofPlan !== false && P().roof.style !== 'none' ? 'the roof plan' : '', o.elevations !== false ? 'four elevations' : '', o.sections !== false ? 'two sections' : ''].filter(Boolean)
+    $('drawFit').textContent = !fits.length && !more.length ? 'Choose at least one drawing.'
+      : `On ${o.paper}: ${[fits.length ? `${fits.length === 1 ? 'the plan' : `${fits.length} floor plans`} (${fits.join(', ')})` : '', ...more].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
   }
   drawForm.addEventListener('change', () => void drawFit())
   drawForm.addEventListener('submit', async (e) => {
@@ -1362,7 +1388,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       const o = await drawOptions()
       rememberDrawing(o)
       const pdf = sheetsPdf(P(), o)
-      said(await saveFile(`${slug()}-plans.pdf`, new Blob([pdf as BlobPart], { type: 'application/pdf' })), 'PDF sheets')
+      said(await saveFile(`${slug()}-drawings.pdf`, new Blob([pdf as BlobPart], { type: 'application/pdf' })), 'PDF sheets')
     } catch (err) { console.error(err); status('The sheets couldn’t be made.') }
   })
   $('drawDxf').onclick = async () => {
@@ -1374,8 +1400,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       const first = o.levels[0] ?? P().levels.findIndex((l) => l.walls.length)
       // text in the CAD file is sized for the scale the sheets would print at
       const scale = o.scale === 'auto' ? fitScale(P(), Math.max(0, first), o).scale : o.scale
-      const dxf = dxfBytes(planDxf(P(), { scale, dims: o.dims, rooms: o.rooms, areas: o.areas, levels: o.levels }))
-      said(await saveFile(`${slug()}-plans.dxf`, new Blob([dxf as BlobPart], { type: 'application/dxf' })), 'DXF file (millimetres)')
+      const dxf = dxfBytes(planDxf(P(), { scale, dims: o.dims, rooms: o.rooms, areas: o.areas, levels: o.levels, views: o.elevations !== false || o.sections !== false || o.roofPlan !== false, north: o.north }))
+      said(await saveFile(`${slug()}-drawings.dxf`, new Blob([dxf as BlobPart], { type: 'application/dxf' })), 'DXF file (millimetres)')
     } catch (err) { console.error(err); status('The DXF couldn’t be made.') }
   }
   $('drawIfc').onclick = async () => {

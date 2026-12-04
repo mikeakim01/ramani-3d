@@ -17,11 +17,13 @@ import type { Room, RoomType } from './types'
 import { type Level, type Project } from './model'
 import { DEFAULTS, styleOf } from './types'
 import { inRoom, len, wallBounds } from './geometry'
-import { buildRoof, footprint, type RoofStyle } from './roof'
+import { buildRoof, footprint, type RoofOpts, type RoofStyle } from './roof'
 
 export interface BuildOptions {
   furniture: boolean
   roof: RoofStyle
+  /** roof pitch and overhang */
+  roofOpts?: RoofOpts
   underlay: boolean
   labels: boolean
   /** main entrance, with the outward normal in plan pixels */
@@ -489,7 +491,7 @@ export class Viewer {
       }
       if (li === top && o.roof !== 'none') {
         const rects = footprint(lv, lvRooms, X, Z)
-        const roof = buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall })
+        const roof = buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall }, o.roofOpts)
         roof.visible = o.upTo === undefined || o.upTo === top
         g.add(roof)
       }

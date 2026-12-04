@@ -121,6 +121,8 @@
       </div>
       <label class="hud-sel" id="floorShowWrap" hidden>Show <select id="floorShow"></select></label>
       <label class="hud-sel">Roof <select id="roof"></select></label>
+      <label class="hud-sel" id="pitchWrap" hidden>Pitch <select id="roofPitch"><option value="">Usual</option><option>8</option><option>10</option><option>15</option><option>17.5</option><option>20</option><option>22.5</option><option>25</option><option>30</option><option>35</option><option>40</option></select>°</label>
+      <label class="hud-sel" id="ohWrap" hidden>Eaves <select id="roofOh"><option value="0.3">300</option><option value="0.45">450</option><option value="0.6">600</option><option value="0.75">750</option><option value="0.9">900</option><option value="1.2">1200</option></select> mm</label>
       <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>3.0</option><option>3.3</option><option>3.6</option></select> m</label>
       <div class="hud-actions">
         <button class="hud-btn" id="snap" type="button">Snapshot</button>
@@ -173,7 +175,7 @@
 <div class="modal" id="drawDlg" hidden>
   <form class="sheet-card draw-card" role="dialog" aria-modal="true" aria-labelledby="drawTitle" id="drawForm" autocomplete="off">
     <h2 id="drawTitle">Drawings</h2>
-    <p class="mute">Floor plans with dimensions as PDF sheets to print or send, a DXF for AutoCAD, BricsCAD or LibreCAD, or an IFC model with walls, doors, windows, slabs and rooms for Revit, ArchiCAD and other BIM tools. The title block details are saved with the project.</p>
+    <p class="mute">Floor plans with dimensions, the roof plan, elevations and sections as PDF sheets to print or send, a DXF for AutoCAD, BricsCAD or LibreCAD, or an IFC model with walls, doors, windows, slabs and rooms for Revit, ArchiCAD and other BIM tools. The title block details are saved with the project.</p>
     <div class="draw-grid">
       <label class="fld wide"><span>Project</span><input type="text" name="project" maxlength="80"></label>
       <label class="fld"><span>Client</span><input type="text" name="client" maxlength="80"></label>
@@ -191,6 +193,13 @@
       <label><input type="checkbox" name="dims" checked> Dimensions</label>
       <label><input type="checkbox" name="rooms" checked> Room names</label>
       <label><input type="checkbox" name="areas" checked> Room areas</label>
+    </fieldset>
+    <fieldset class="draw-checks">
+      <legend>Drawings</legend>
+      <label><input type="checkbox" name="plans" checked> Floor plans</label>
+      <label><input type="checkbox" name="roofPlan" checked> Roof plan</label>
+      <label><input type="checkbox" name="elevations" checked> Elevations (4)</label>
+      <label><input type="checkbox" name="sections" checked> Sections (2)</label>
     </fieldset>
     <fieldset class="draw-checks" id="drawLevels"><legend>Floors</legend></fieldset>
     <p class="draw-fit" id="drawFit" aria-live="polite"></p>

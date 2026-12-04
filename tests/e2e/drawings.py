@@ -47,13 +47,21 @@ with sync_playwright() as p:
 
     with pg.expect_download(timeout=30000) as d: pg.click('#drawPdf')
     pdf = d.value
-    path = os.path.join(tempfile.gettempdir(), 'ramani-plans.pdf'); pdf.save_as(path)
+    path = os.path.join(tempfile.gettempdir(), 'ramani-drawings.pdf'); pdf.save_as(path)
     info = subprocess.run(['pdfinfo', path], capture_output=True, text=True).stdout
     text = subprocess.run(['pdftotext', '-layout', path, '-'], capture_output=True, text=True).stdout
-    check('PDF: downloads as <project>-plans.pdf', pdf.suggested_filename.endswith('-plans.pdf'), pdf.suggested_filename)
-    check('PDF: one A3 landscape page', re.search(r'Pages:\s+1\n', info) and '1190.55 x 841.89' in info, ' '.join(l for l in info.splitlines() if l.startswith(('Pages', 'Page size'))))
+    check('PDF: downloads as <project>-drawings.pdf', pdf.suggested_filename.endswith('-drawings.pdf'), pdf.suggested_filename)
+    check('PDF: A3 landscape pages: the plan, two of elevations, one of sections', re.search(r'Pages:\s+4\n', info) and '1190.55 x 841.89' in info, ' '.join(l for l in info.splitlines() if l.startswith(('Pages', 'Page size'))))
+    check('PDF: elevations and sections, numbered A-201, A-301', all(s in text for s in ['SOUTH ELEVATION', 'NORTH ELEVATION', 'EAST ELEVATION', 'WEST ELEVATION', 'SECTION A–A', 'SECTION B–B', 'A-201', 'A-202', 'A-301', 'FFL GROUND FLOOR']), '')
     check('PDF: title block filled in', all(s in text for s in ['Mr & Mrs Mwakyusa', 'Plot 214, Mbweni', 'M. Akim', 'GROUND FLOOR PLAN', '1:100 @ A3', 'A-101']))
     check('PDF: dimensions in millimetres and room areas', '14240' in text and '10240' in text and 'LIVING ROOM' in text and 'm2' in text.replace('m 2', 'm2'))
+
+    # plans only
+    pg.uncheck('#drawForm input[name="elevations"]'); pg.uncheck('#drawForm input[name="sections"]')
+    with pg.expect_download(timeout=30000) as d: pg.click('#drawPdf')
+    p2 = os.path.join(tempfile.gettempdir(), 'ramani-plan-only.pdf'); d.value.save_as(p2)
+    check('PDF: plans only when elevations and sections are unticked', re.search(r'Pages:\s+1\n', subprocess.run(['pdfinfo', p2], capture_output=True, text=True).stdout))
+    pg.check('#drawForm input[name="elevations"]'); pg.check('#drawForm input[name="sections"]')
 
     with pg.expect_download(timeout=30000) as d: pg.click('#drawDxf')
     dxf = d.value
@@ -70,7 +78,7 @@ print(json.dumps({{"v": doc.dxfversion, "errors": len(a.errors), "layers": sorte
 '''], capture_output=True, text=True)
     a = json.loads(audit.stdout or '{}') if audit.returncode == 0 else {}
     check('DXF: opens in a CAD reader with no errors', a.get('v') == 'AC1009' and a.get('errors') == 0, audit.stderr[-200:] if audit.returncode else '')
-    check('DXF: standard layers', all(l in a.get('layers', []) for l in ['A-WALL', 'A-DOOR', 'A-GLAZ', 'A-AREA-IDEN', 'A-ANNO-DIMS']), str(a.get('layers')))
+    check('DXF: standard layers, elevations and sections on their own', all(l in a.get('layers', []) for l in ['A-WALL', 'A-DOOR', 'A-GLAZ', 'A-AREA-IDEN', 'A-ANNO-DIMS', 'A-ELEV-OTLN', 'A-SECT-MCUT', 'A-SECT-BYND']), str(a.get('layers')))
     check('DXF: full size in millimetres (14240 × 10240)', abs(a.get('w', 0) - 14240) < 1 and abs(a.get('h', 0) - 10240) < 1, f"{a.get('w', 0):.0f} × {a.get('h', 0):.0f}")
     check('DXF: door swings and room names', a.get('arcs', 0) >= 6 and 'LIVING ROOM' in a.get('texts', []), str(a.get('texts')))
 
@@ -96,6 +104,20 @@ print(json.dumps({{"schema": f.schema, "issues": len(log.statements), "walls": l
     check('IFC: downloads as <project>.ifc', ifc.suggested_filename.endswith('.ifc'), ifc.suggested_filename)
     check('IFC: valid IFC4 (IfcOpenShell finds no schema issues)', r.get('schema') == 'IFC4' and r.get('issues') == 0, v.stderr[-200:] if v.returncode else f"{r.get('issues')} issues")
     check('IFC: walls, doors, windows and named rooms', r.get('walls') == 14 and r.get('doors', 0) + r.get('windows', 0) == 19 and 'Living room' in r.get('spaces', []), json.dumps(r)[:200])
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+
+    # a roof: pitch and eaves in the 3D view, then a roof plan sheet
+    pg.select_option('#roof', 'hip'); pg.wait_for_timeout(600)
+    check('Roof: pitch and eaves controls show for a sloping roof', pg.is_visible('#pitchWrap') and pg.is_visible('#ohWrap'))
+    pg.select_option('#roofPitch', '30'); pg.select_option('#roofOh', '0.6'); pg.wait_for_timeout(600)
+    r = pg.evaluate('window.ramani.project.roof')
+    check('Roof: pitch and eaves saved with the project', r.get('style') == 'hip' and r.get('pitch') == 30 and abs(r.get('overhang', 0) - 0.6) < 1e-9, json.dumps(r))
+    pg.click('#drawings'); pg.wait_for_timeout(500)
+    with pg.expect_download(timeout=30000) as d: pg.click('#drawPdf')
+    p3 = os.path.join(tempfile.gettempdir(), 'ramani-roof.pdf'); d.value.save_as(p3)
+    info3 = subprocess.run(['pdfinfo', p3], capture_output=True, text=True).stdout
+    text3 = subprocess.run(['pdftotext', '-layout', p3, '-'], capture_output=True, text=True).stdout
+    check('PDF: a roof plan sheet with the pitch and eaves', re.search(r'Pages:\s+5\n', info3) and 'ROOF PLAN' in text3 and 'PITCH 30°' in text3 and 'OVERHANG 600 MM' in text3 and 'RIDGE' in text3, text3[:0])
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
 
     check('No page errors', not errs, '; '.join(errs[:3]))

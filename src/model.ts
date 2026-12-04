@@ -82,7 +82,8 @@ export interface Project {
   levels: Level[]
   /** index of the level being edited */
   active: number
-  roof: { style: RoofStyle }
+  /** roof style; pitch in degrees and eaves overhang in m (unset: the usual 25° / 8° shed, 450 mm) */
+  roof: { style: RoofStyle; pitch?: number; overhang?: number }
   /** main entrance door (on the active level) */
   entrance: { wallId: string; openingId: string } | null
   /**

@@ -53,7 +53,7 @@ describe('PDF sheets', () => {
   it('is a valid PDF, one A3 page per floor, true to scale', () => {
     const p = demo()
     p.levels.push({ ...p.levels[0], id: 'lv2', name: 'First floor' })
-    const o = { ...defaultSheetOptions(p), client: 'Mr & Mrs (Test)' }
+    const o = { ...defaultSheetOptions(p), client: 'Mr & Mrs (Test)', elevations: false, sections: false }
     const bytes = sheetsPdf(p, o)
     // one character per byte (TextDecoder's latin1 is really Windows-1252)
     let txt = ''
@@ -181,3 +181,85 @@ describe('stairs on the drawings', () => {
     expect((ifc.match(/IFCBUILDINGSTOREY\(/g) ?? []).length).toBe(2)
   })
 })
+
+describe('elevations, sections and the roof plan', () => {
+  const house = (roof: 'none' | 'hip' | 'gable' | 'flat' = 'hip') => {
+    const p = demo()
+    addFloor(p, 'outside')
+    p.levels[0].stairs = [{ ...newStair({ x: 9.4, y: 5.6 }, 0), kind: 'u', turn: 1 }]
+    p.roof = { style: roof }
+    return p
+  }
+  const span = (d: { lines: { a: { x: number }; b: { x: number }; layer: string; weight: string }[] }) => {
+    const xs = d.lines.filter((l) => l.layer === 'wall' && l.weight === 'medium').flatMap((l) => [l.a.x, l.b.x])
+    return Math.max(...xs) - Math.min(...xs)
+  }
+  it('an elevation is as wide as the house, with the floor levels marked', async () => {
+    const { elevationDrawing } = await import('../drawing/views')
+    const p = house('none')
+    const s = elevationDrawing(p, 'down', { scale: 100, north: 0 })
+    expect(s.title).toBe('SOUTH ELEVATION')
+    expect(span(s)).toBeCloseTo(14.24, 2)
+    const e = elevationDrawing(p, 'right', { scale: 100, north: 0 })
+    expect(e.title).toBe('EAST ELEVATION')
+    expect(span(e)).toBeCloseTo(10.24, 2)
+    const levels = s.texts.filter((t) => t.layer === 'dim').map((t) => t.text)
+    expect(levels).toEqual(expect.arrayContaining(['±0.000', '+2.950', '+5.750']))
+    // turning the north arrow renames the sides: north to the right puts east at the bottom
+    expect(elevationDrawing(p, 'down', { scale: 100, north: 90 }).title).toBe('EAST ELEVATION')
+  })
+  it('hides what is behind: the inside walls never show on an elevation', async () => {
+    const { elevationDrawing } = await import('../drawing/views')
+    const p = house('none')
+    const s = elevationDrawing(p, 'down', { scale: 100, north: 0 })
+    // every vertical wall line is at the ends of the house: nothing from the walls inside
+    const xs = s.lines.filter((l) => l.layer === 'wall' && l.weight === 'medium' && Math.abs(l.a.x - l.b.x) < 1e-6).map((l) => l.a.x)
+    const x0 = Math.min(...xs), x1 = Math.max(...xs)
+    expect(xs.every((x) => Math.abs(x - x0) < 1e-6 || Math.abs(x - x1) < 1e-6)).toBe(true)
+    // the windows of the south wall, both floors (one window detail is 4 frame + 4 glass + 3 sill lines at least)
+    expect(s.lines.filter((l) => l.layer === 'window').length).toBeGreaterThan(40)
+  })
+  it('a hipped roof rises 25° from the eaves to the ridge', async () => {
+    const { elevationDrawing, roofPlanDrawing } = await import('../drawing/views')
+    const p = house('hip')
+    const r = roofPlanDrawing(p, { scale: 100 })!
+    expect(r.texts.filter((t) => t.text === '25°')).toHaveLength(4)
+    const ridge = r.texts.find((t) => t.text.startsWith('RIDGE'))!
+    // eaves at the wall plate (+5.750 + 0.03); half the eaves width (10.24 + 0.9, on a 10 cm grid) up at tan 25°
+    const expected = 5.75 + 0.03 + ((10.24 + 0.9) / 2) * Math.tan((25 * Math.PI) / 180)
+    expect(Math.abs(Number(ridge.text.split('+')[1]) - expected)).toBeLessThan(0.05)
+    expect(r.texts.some((t) => t.text === '450')).toBe(true)
+    // a steeper pitch, a higher ridge
+    p.roof.pitch = 35
+    const s = elevationDrawing(p, 'down', { scale: 100, north: 0 })
+    const top = Math.max(...s.texts.filter((t) => /^\+\d/.test(t.text)).map((t) => Number(t.text)))
+    expect(top).toBeGreaterThan(expected + 1)
+  })
+  it('sections cut through the walls, slabs and the stair', async () => {
+    const { sectionCuts, sectionDrawing } = await import('../drawing/views')
+    const p = house('gable')
+    const cuts = sectionCuts(p)
+    expect(cuts.map((c) => c.id)).toEqual(['A', 'B'])
+    // A runs across the sheet, through the stair (which runs across too)
+    expect(cuts[0].a.y).toBeCloseTo(cuts[0].b.y, 6)
+    const a = sectionDrawing(p, cuts[0], { scale: 100 })
+    expect(a.title).toBe('SECTION A–A')
+    // cut solids: walls on both floors, two slabs, steps
+    expect(a.walls.length).toBeGreaterThan(8)
+    const tops = a.walls.map((poly) => -Math.min(...poly[0].map((q) => q.y)))
+    expect(tops.some((h) => Math.abs(h - 2.95) < 0.01)).toBe(true) // the first floor's slab top
+    expect(tops.some((h) => h > 0.1 && h < 2.9 && Math.abs(h - 2.95) > 0.05)).toBe(true) // a step
+    expect(a.texts.some((t) => t.layer === 'room')).toBe(true)
+    // the roof is cut too
+    expect(a.lines.some((l) => l.weight === 'thick' && l.a.y < -5.7)).toBe(true)
+  })
+  it('the sheets: plans, roof plan, elevations two to a page, sections; the DXF has them too', async () => {
+    const p = house('hip')
+    const sheets = buildSheets(p, defaultSheetOptions(p))
+    expect(sheets.map((s) => s.number)).toEqual(['A-101', 'A-102', 'A-103', 'A-201', 'A-202', 'A-301'])
+    expect(sheets.map((s) => s.title)).toEqual(['GROUND FLOOR PLAN', 'FIRST FLOOR PLAN', 'ROOF PLAN', 'ELEVATIONS', 'ELEVATIONS', 'SECTIONS'])
+    const dxf = planDxf(p, { scale: 100, levels: [], dims: true, rooms: true, areas: true, views: true })
+    for (const l of ['A-ROOF-OTLN', 'A-ELEV-OTLN', 'A-SECT-MCUT', 'A-SECT-BYND', 'SOUTH ELEVATION', 'SECTION A–A', 'ROOF PLAN']) expect(dxf).toContain(l)
+  })
+})
+

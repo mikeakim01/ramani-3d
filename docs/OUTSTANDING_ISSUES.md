@@ -48,7 +48,9 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 
 | # | Issue | Severity | Evidence | Planned |
 |---|---|---|---|---|
-| D1 | Plans only: no sections, elevations, roof plan or site plan yet. | High (permits need them) | — | Next: sections and elevations from the model. |
+| D1 | No site or location plan yet (plot boundary, setbacks, access road). | High (permits need them) | — | Next: with the plot and the rule checks (section 4). |
+| D8 | Elevations and sections show the main roof only: the entrance canopy, steps, plinth and external finishes (render, tiles) aren't drawn, and walls are lines without hatching. The roof is built on the top floor's footprint, so a lower part of the house that sticks out has no roof of its own. | Medium | `views.ts`, `roof.ts` footprint. | Roofs per floor; finishes with the bill of quantities. |
+| D9 | Section cuts are chosen automatically (two, straight across); they can't yet be moved or added. | Low | `sectionCuts`. | A section tool on the plan. |
 | D2 | Dimensions are drawn as lines and text, not CAD dimension objects, so they don't update when the DXF is edited. | Medium | `dxf.ts`. | Move the DXF to R2000+ with DIMENSION entities and hatching. |
 | D3 | Automatic chains cover walls that run straight across or down; angled walls and internal room-by-room sizes need the Dimension tool. | Low | `plan.ts` dimensions(). | Automatic internal chains. |
 | D4 | On a large plan at 1:200, short dimension figures and room names in small rooms can overlap. Choosing A1 or A2 at 1:100 avoids it. | Low | Mbweni villa on A3. | Smarter placement. |

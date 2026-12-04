@@ -1,11 +1,13 @@
 /**
- * Drawing sheets: one floor plan per page at a true scale, with a border, a title block,
- * a north arrow, a scale bar and general notes. The scale is chosen to fit the paper
- * (1:50, 1:100, 1:200 …) unless one is asked for.
+ * Drawing sheets at a true scale, each with a border, a title block, a north arrow, a scale
+ * bar and general notes: a floor plan per page (A-101 …), the roof plan, then the
+ * elevations (A-201 …) and sections (A-301 …), as many to a page as fit at the plans'
+ * scale. The scale is chosen to fit the paper (1:50, 1:100, 1:200 …) unless one is asked for.
  */
 import type { Project } from '../model'
 import { planDrawing, type PlanDrawing, type Weight } from './plan'
-import { stairsOnPlan, underlayOf } from '../build/levels'
+import { stairsOnPlan, underlayOf, levelsByHeight } from '../build/levels'
+import { cutMarks, elevationDrawing, roofPlanDrawing, sectionCuts, sectionDrawing, type ViewDrawing } from './views'
 import { Page, pdfFile, type P } from './pdf'
 
 export type Paper = 'A1' | 'A2' | 'A3' | 'A4'
@@ -34,12 +36,17 @@ export interface SheetOptions {
   areas: boolean
   /** which levels, by index; all when empty */
   levels: number[]
+  /** which drawings (older saved options lack these: all) */
+  plans?: boolean
+  roofPlan?: boolean
+  elevations?: boolean
+  sections?: boolean
 }
 
 export const defaultSheetOptions = (p: Project): SheetOptions => ({
   paper: 'A3', scale: 'auto', project: p.name || 'Untitled project', client: '', location: '', drawnBy: '', checkedBy: '',
   numberPrefix: 'A-', revision: '—', date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-  north: 0, dims: true, rooms: true, areas: true, levels: [],
+  north: 0, dims: true, rooms: true, areas: true, levels: [], plans: true, roofPlan: true, elevations: true, sections: true,
 })
 
 const W: Record<Weight, number> = { fine: 0.13, thin: 0.18, medium: 0.25, thick: 0.5 }
@@ -56,8 +63,19 @@ export function fitScale(p: Project, levelIndex: number, o: SheetOptions): { sca
   const a = drawingArea(o.paper)
   const aw = a.x1 - a.x0 - 16, ah = a.y1 - a.y0 - 34
   const lv = p.levels[levelIndex]
-  const draw = (s: number) => planDrawing(lv, underlayOf(p, lv), { scale: s, dims: o.dims, rooms: o.rooms, areas: o.areas, stairs: stairsOnPlan(p, levelIndex) })
-  if (o.scale !== 'auto') return { scale: o.scale, d: draw(o.scale) }
+  const ground = levelsByHeight(p).find((i) => p.levels[i].walls.length)
+  const cuts = o.sections !== false && levelIndex === ground ? sectionCuts(p) : []
+  const draw = (s: number) => {
+    const d = planDrawing(lv, underlayOf(p, lv), { scale: s, dims: o.dims, rooms: o.rooms, areas: o.areas, stairs: stairsOnPlan(p, levelIndex) })
+    if (cuts.length) cutMarks(d, cuts, s)
+    return d
+  }
+  return fitTo(draw, aw, ah, o.scale)
+}
+
+/** the largest of the usual scales at which a drawing fits w × h mm (or the scale asked for) */
+function fitTo<D extends PlanDrawing>(draw: (s: number) => D, aw: number, ah: number, want: number | 'auto'): { scale: number; d: D } {
+  if (want !== 'auto') return { scale: want, d: draw(want) }
   for (const s of AUTO) {
     const d = draw(s)
     const wmm = ((d.extent.x1 - d.extent.x0) * 1000) / s, hmm = ((d.extent.y1 - d.extent.y0) * 1000) / s
@@ -182,39 +200,113 @@ function placePlan(pg: Page, d: PlanDrawing, scale: number, origin: P) {
 
 export interface Sheet { page: Page; title: string; scale: number; number: string }
 
+/** a drawing with its title, ready to place */
+interface Placed { d: PlanDrawing; title: string; note?: string }
+interface SheetSpec { views: Placed[]; scale: number; title: string; number: string; north: boolean }
+
+const sizeMm = (d: PlanDrawing, scale: number) => ({ w: ((d.extent.x1 - d.extent.x0) * 1000) / scale, h: ((d.extent.y1 - d.extent.y0) * 1000) / scale })
+
+/** a view's title, underlined, with its scale (and a note) */
+function viewTitle(pg: Page, cx: number, ty: number, title: string, scale: number, note?: string, size = 4.5) {
+  const tw = pg.measure(title, size, true)
+  pg.text({ x: cx, y: ty }, title, size, { align: 'center', bold: true })
+  pg.pen(0.5).line({ x: cx - tw / 2, y: ty + 1.6 }, { x: cx + tw / 2, y: ty + 1.6 })
+  pg.pen(0.18).line({ x: cx - tw / 2, y: ty + 2.4 }, { x: cx + tw / 2, y: ty + 2.4 })
+  pg.text({ x: cx, y: ty + 7 }, note ? `${note.toUpperCase()}  ·  SCALE 1:${scale}` : `SCALE 1:${scale}`, 2.5, { align: 'center' })
+}
+
+/** elevations and sections, packed as many to a sheet as fit at `scale`: rows × columns */
+function pack(views: ViewDrawing[], scale: number, paper: Paper): ViewDrawing[][] {
+  const a = drawingArea(paper)
+  const aw = a.x1 - a.x0 - 8, ah = a.y1 - a.y0 - 16
+  const grids: [number, number][] = [[2, 2], [2, 1], [1, 2], [1, 1]]
+  const out: ViewDrawing[][] = []
+  let rest = views.slice()
+  while (rest.length) {
+    let used = 1
+    for (const [rows, cols] of grids) {
+      const n = Math.min(rows * cols, rest.length)
+      if (n < 2 && rows * cols > 1) continue
+      const fits = rest.slice(0, n).every((v) => { const z = sizeMm(v, scale); return z.w <= aw / cols - 6 && z.h + 18 <= ah / rows })
+      if (fits) { used = n; break }
+    }
+    out.push(rest.slice(0, used))
+    rest = rest.slice(used)
+  }
+  return out
+}
+
 export function buildSheets(p: Project, o: SheetOptions): Sheet[] {
   const idx = (o.levels.length ? o.levels : p.levels.map((_, i) => i)).filter((i) => p.levels[i]?.walls.length)
   const [w, h] = PAPERS[o.paper]
   const a = drawingArea(o.paper)
-  return idx.map((li, n) => {
-    const lv = p.levels[li]
+  const aw = a.x1 - a.x0 - 16, ah = a.y1 - a.y0 - 34
+  const specs: SheetSpec[] = []
+  const no = (group: number, k: number) => `${o.numberPrefix}${group * 100 + 1 + k}`
+  // floor plans
+  let planScale: number | null = null
+  if (o.plans !== false) for (const li of idx) {
     const { scale, d } = fitScale(p, li, o)
+    planScale ??= scale
+    specs.push({ views: [{ d, title: levelTitle(p.levels[li].name || `Level ${li + 1}`) }], scale, title: levelTitle(p.levels[li].name || `Level ${li + 1}`), number: no(1, specs.length), north: true })
+  }
+  // the roof plan
+  if (o.roofPlan !== false && p.roof.style !== 'none') {
+    const fit = fitTo((s) => roofPlanDrawing(p, { scale: s }) ?? { kind: 'roof' as const, title: '', walls: [], lines: [], arcs: [], texts: [], building: { x0: 0, y0: 0, x1: 1, y1: 1 }, extent: { x0: 0, y0: 0, x1: 1, y1: 1 } }, aw, ah, o.scale === 'auto' ? planScale ?? 'auto' : o.scale)
+    if (fit.d.lines.length) specs.push({ views: [{ d: fit.d, title: 'ROOF PLAN', note: (fit.d as ViewDrawing).note }], scale: fit.scale, title: 'ROOF PLAN', number: no(1, specs.length), north: true })
+  }
+  // elevations and sections, at the plans' scale where they fit
+  const groups: { group: number; make: (s: number) => ViewDrawing[] }[] = []
+  if (o.elevations !== false && idx.length) groups.push({ group: 2, make: (s) => (['down', 'right', 'up', 'left'] as const).map((side) => elevationDrawing(p, side, { scale: s, north: o.north })) })
+  if (o.sections !== false && idx.length) groups.push({ group: 3, make: (s) => sectionCuts(p).map((c) => sectionDrawing(p, c, { scale: s })) })
+  for (const g of groups) {
+    let scale = o.scale === 'auto' ? planScale ?? 100 : o.scale
+    let views = g.make(scale)
+    // too big for the sheet even alone: the next scale down
+    while (o.scale === 'auto' && views.some((v) => { const z = sizeMm(v, scale); return z.w > aw || z.h + 18 > ah }) && scale < 1000) {
+      scale = AUTO.find((s) => s > scale) ?? 1000
+      views = g.make(scale)
+    }
+    pack(views, scale, o.paper).forEach((vs, k) => {
+      const title = vs.length === 1 ? vs[0].title : g.group === 2 ? 'ELEVATIONS' : 'SECTIONS'
+      specs.push({ views: vs.map((d) => ({ d, title: d.title, note: d.note })), scale, title, number: `${o.numberPrefix}${g.group * 100 + 1 + k}`, north: false })
+    })
+  }
+
+  return specs.map((sp, n) => {
     const pg = new Page(w, h)
     // border
     pg.pen(0.5).rect(MARGIN, MARGIN, w - 2 * MARGIN, h - 2 * MARGIN)
     pg.pen(0.25).rect(BIND, MARGIN, w - MARGIN - BIND - TB, h - 2 * MARGIN)
-    // the plan, centred in the area above its title
-    const pw = ((d.extent.x1 - d.extent.x0) * 1000) / scale, ph = ((d.extent.y1 - d.extent.y0) * 1000) / scale
-    const cx = (a.x0 + a.x1) / 2, top = a.y0 + 8 + Math.max(0, (a.y1 - a.y0 - 34 - ph) / 2)
-    placePlan(pg, d, scale, { x: cx - pw / 2, y: top })
-    // its title, underlined, with the scale
-    const title = levelTitle(lv.name || `Level ${li + 1}`)
-    const ty = Math.min(top + ph + 12, a.y1 - 14)
-    const tw = pg.measure(title, 4.5, true)
-    pg.text({ x: cx, y: ty }, title, 4.5, { align: 'center', bold: true })
-    pg.pen(0.5).line({ x: cx - tw / 2, y: ty + 1.6 }, { x: cx + tw / 2, y: ty + 1.6 })
-    pg.pen(0.18).line({ x: cx - tw / 2, y: ty + 2.4 }, { x: cx + tw / 2, y: ty + 2.4 })
-    pg.text({ x: cx, y: ty + 7 }, `SCALE 1:${scale}`, 2.5, { align: 'center' })
-    northArrow(pg, { x: a.x1 - 14, y: a.y0 + 16 }, o.north)
-    scaleBar(pg, { x: a.x0 + 6, y: a.y1 - 12 }, scale)
-    const number = `${o.numberPrefix}${101 + n}`
-    titleBlock(pg, o, title, scale, number, n + 1, idx.length)
-    return { page: pg, title, scale, number }
+    if (sp.views.length === 1) {
+      // one drawing, centred in the area above its title
+      const { d, title, note } = sp.views[0]
+      const z = sizeMm(d, sp.scale)
+      const cx = (a.x0 + a.x1) / 2, top = a.y0 + 8 + Math.max(0, (a.y1 - a.y0 - 34 - z.h) / 2)
+      placePlan(pg, d, sp.scale, { x: cx - z.w / 2, y: top })
+      viewTitle(pg, cx, Math.min(top + z.h + 12, a.y1 - 14), title, sp.scale, note)
+    } else {
+      const cols = sp.views.length > 1 && sp.views.every((v) => sizeMm(v.d, sp.scale).w <= (a.x1 - a.x0 - 8) / 2 - 6) ? 2 : 1
+      const rows = Math.ceil(sp.views.length / cols)
+      const cw = (a.x1 - a.x0 - 8) / cols, ch = (a.y1 - a.y0 - 16) / rows
+      sp.views.forEach((v, k) => {
+        const r = Math.floor(k / cols), c = k % cols
+        const z = sizeMm(v.d, sp.scale)
+        const cx = a.x0 + 4 + cw * (c + 0.5)
+        const top = a.y0 + 8 + ch * r + Math.max(0, (ch - z.h - 18) / 2)
+        placePlan(pg, v.d, sp.scale, { x: cx - z.w / 2, y: top })
+        viewTitle(pg, cx, top + z.h + 8, v.title, sp.scale, v.note, 3.6)
+      })
+    }
+    if (sp.north) northArrow(pg, { x: a.x1 - 14, y: a.y0 + 16 }, o.north)
+    scaleBar(pg, { x: a.x0 + 6, y: a.y1 - 12 }, sp.scale)
+    titleBlock(pg, o, sp.title, sp.scale, sp.number, n + 1, specs.length)
+    return { page: pg, title: sp.title, scale: sp.scale, number: sp.number }
   })
 }
 
 export function sheetsPdf(p: Project, o: SheetOptions): Uint8Array {
   const sheets = buildSheets(p, o)
-  return pdfFile(sheets.map((s) => s.page), { title: `${o.project} — floor plans`, author: o.drawnBy, subject: sheets.map((s) => s.title).join(', ') })
+  return pdfFile(sheets.map((s) => s.page), { title: `${o.project} — drawings`, author: o.drawnBy, subject: sheets.map((s) => s.title).join(', ') })
 }
 

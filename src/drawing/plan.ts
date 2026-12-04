@@ -51,7 +51,7 @@ export interface PlanOptions {
   stairs?: { st: Stair; rise: number; down: boolean }[]
 }
 
-const mm = (paperMm: number, scale: number) => (paperMm * scale) / 1000
+export const mm = (paperMm: number, scale: number) => (paperMm * scale) / 1000
 const add = (p: Pt, u: Pt, s: number, n: Pt, v: number): Pt => ({ x: p.x + u.x * s + n.x * v, y: p.y + u.y * s + n.y * v })
 
 /** clean wall outlines: every solid piece of every wall, ends carried into the wall they meet, merged */
@@ -126,7 +126,7 @@ function openingSymbol(w: Wall, o: Opening, d: PlanDrawing) {
 }
 
 /** a dimension line from a to b (on a line parallel to the side), with extension lines back to `from` */
-function dimension(d: PlanDrawing, a: Pt, b: Pt, ext: { a: Pt; b: Pt }, scale: number, vertical: boolean, raise = 0, out: 1 | -1 = -1) {
+export function dimension(d: PlanDrawing, a: Pt, b: Pt, ext: { a: Pt; b: Pt }, scale: number, vertical: boolean, raise = 0, out: 1 | -1 = -1) {
   const v = Math.hypot(b.x - a.x, b.y - a.y)
   if (v < 0.02) return
   const g = mm(1.5, scale), tick = mm(1.2, scale)

@@ -80,15 +80,29 @@ function largestRect(m: Uint8Array, W: number, H: number) {
 
 // ---------------------------------------------------------------------------
 
-export function buildRoof(rects: Rect[], style: RoofStyle, wallH: number, mats: { roof: THREE.Material; wall: THREE.Material; fascia: THREE.Material }): THREE.Group {
-  const g = new THREE.Group()
-  if (style === 'none' || !rects.length) return g
-  const OH = 0.45 // overhang
-  const tris: number[] = []
-  const gables: number[] = []
-  const quad = (a: number[], b: number[], c: number[], d: number[], out = tris) => out.push(...a, ...b, ...c, ...a, ...c, ...d)
-  const tri = (a: number[], b: number[], c: number[], out = tris) => out.push(...a, ...b, ...c)
+/** roof shape settings; pitch in degrees, overhang in metres past the wall faces */
+export interface RoofOpts { pitch?: number; overhang?: number }
+export const DEFAULT_PITCH = 25, DEFAULT_SHED_PITCH = 8, DEFAULT_OVERHANG = 0.45
+export const roofPitch = (style: RoofStyle, o: RoofOpts = {}) => o.pitch ?? (style === 'shed' ? DEFAULT_SHED_PITCH : DEFAULT_PITCH)
+export const roofOverhang = (o: RoofOpts = {}) => o.overhang ?? DEFAULT_OVERHANG
+
+/** a flat face of the roof: corners in order (x, height, z), the roof covering or the walling under it */
+export interface RoofFace { pts: [number, number, number][]; kind: 'roof' | 'gable' }
+/** a box (a flat roof's slab and parapets): x, height, z ranges */
+export interface RoofBox { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; kind: 'slab' | 'parapet' }
+
+/**
+ * The roof as geometry: flat faces for pitched roofs (covering and gable or shed infill walls),
+ * boxes for a flat roof. `rects` are the footprint rectangles (x, z); `wallH` the wall top.
+ * Both the 3D model and the drawings (elevations, sections, roof plan) are made from this.
+ */
+export function roofGeometry(rects: Rect[], style: RoofStyle, wallH: number, o: RoofOpts = {}): { faces: RoofFace[]; boxes: RoofBox[] } {
+  const faces: RoofFace[] = [], boxes: RoofBox[] = []
+  if (style === 'none' || !rects.length) return { faces, boxes }
+  const OH = roofOverhang(o)
+  const tan = Math.tan((roofPitch(style, o) * Math.PI) / 180)
   const y0 = wallH
+  const add = (kind: RoofFace['kind'], ...pts: number[][]) => faces.push({ kind, pts: pts as [number, number, number][] })
 
   rects.forEach((r, idx) => {
     const ex0 = r.x0 - OH, ex1 = r.x1 + OH, ez0 = r.z0 - OH, ez1 = r.z1 + OH
@@ -97,23 +111,14 @@ export function buildRoof(rects: Rect[], style: RoofStyle, wallH: number, mats: 
     const span = alongX ? lz : lx
     const lift = idx * 0.002 // keep coplanar wing faces from flickering
     if (style === 'flat') {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(r.x1 - r.x0 + 0.3, 0.22, r.z1 - r.z0 + 0.3), mats.wall)
-      slab.position.set((r.x0 + r.x1) / 2, y0 + 0.11 + lift, (r.z0 + r.z1) / 2)
-      slab.castShadow = slab.receiveShadow = true
-      g.add(slab)
-      // parapet
-      const pt = 0.14, ph = 0.45
-      const add = (sx: number, sz: number, x: number, z: number) => {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(sx, ph, sz), mats.fascia)
-        b.position.set(x, y0 + 0.22 + ph / 2, z)
-        b.castShadow = true
-        g.add(b)
-      }
-      const wx = r.x1 - r.x0 + 0.3, wz = r.z1 - r.z0 + 0.3, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2
-      add(wx, pt, cx, cz - wz / 2 + pt / 2)
-      add(wx, pt, cx, cz + wz / 2 - pt / 2)
-      add(pt, wz, cx - wx / 2 + pt / 2, cz)
-      add(pt, wz, cx + wx / 2 - pt / 2, cz)
+      const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2
+      const wx = r.x1 - r.x0 + 0.3, wz = r.z1 - r.z0 + 0.3
+      boxes.push({ x0: cx - wx / 2, x1: cx + wx / 2, y0: y0 + lift, y1: y0 + 0.22 + lift, z0: cz - wz / 2, z1: cz + wz / 2, kind: 'slab' })
+      const pt = 0.14, ph = 0.45, b0 = y0 + 0.22, b1 = b0 + ph
+      boxes.push({ x0: cx - wx / 2, x1: cx + wx / 2, y0: b0, y1: b1, z0: cz - wz / 2, z1: cz - wz / 2 + pt, kind: 'parapet' })
+      boxes.push({ x0: cx - wx / 2, x1: cx + wx / 2, y0: b0, y1: b1, z0: cz + wz / 2 - pt, z1: cz + wz / 2, kind: 'parapet' })
+      boxes.push({ x0: cx - wx / 2, x1: cx - wx / 2 + pt, y0: b0, y1: b1, z0: cz - wz / 2, z1: cz + wz / 2, kind: 'parapet' })
+      boxes.push({ x0: cx + wx / 2 - pt, x1: cx + wx / 2, y0: b0, y1: b1, z0: cz - wz / 2, z1: cz + wz / 2, kind: 'parapet' })
       return
     }
     // local helper: (u along ridge, v across, y) → world
@@ -122,41 +127,56 @@ export function buildRoof(rects: Rect[], style: RoofStyle, wallH: number, mats: 
     // eaves sit at wall-top height, so the roof clears the walls everywhere inside the overhang
     const yE = y0 + 0.03 + lift
     if (style === 'shed') {
-      const rise = span * Math.tan((8 * Math.PI) / 180)
-      quad(P(0, 0, yE + rise), P(L, 0, yE + rise), P(L, span, yE), P(0, span, yE))
+      const rise = span * tan
+      add('roof', P(0, 0, yE + rise), P(L, 0, yE + rise), P(L, span, yE), P(0, span, yE))
       // infill between wall top and the sloping roof at the ends and the high side
       const iy = y0
       const inset = OH
       const hiAt = (v: number) => yE + rise * (1 - v / span)
-      tri(P(inset, inset, iy), P(inset, inset, hiAt(inset)), P(inset, span - inset, hiAt(span - inset)), gables)
-      tri(P(inset, inset, iy), P(inset, span - inset, hiAt(span - inset)), P(inset, span - inset, iy), gables)
-      tri(P(L - inset, inset, iy), P(L - inset, span - inset, hiAt(span - inset)), P(L - inset, inset, hiAt(inset)), gables)
-      tri(P(L - inset, inset, iy), P(L - inset, span - inset, iy), P(L - inset, span - inset, hiAt(span - inset)), gables)
-      quad(P(inset, inset, iy), P(L - inset, inset, iy), P(L - inset, inset, hiAt(inset)), P(inset, inset, hiAt(inset)), gables)
+      add('gable', P(inset, inset, iy), P(inset, inset, hiAt(inset)), P(inset, span - inset, hiAt(span - inset)), P(inset, span - inset, iy))
+      add('gable', P(L - inset, inset, iy), P(L - inset, span - inset, iy), P(L - inset, span - inset, hiAt(span - inset)), P(L - inset, inset, hiAt(inset)))
+      add('gable', P(inset, inset, iy), P(L - inset, inset, iy), P(L - inset, inset, hiAt(inset)), P(inset, inset, hiAt(inset)))
       return
     }
-    const h = (span / 2) * Math.tan((25 * Math.PI) / 180)
+    const h = (span / 2) * tan
     const yR = yE + h
     if (style === 'gable') {
-      quad(P(0, 0, yE), P(L, 0, yE), P(L, span / 2, yR), P(0, span / 2, yR))
-      quad(P(0, span, yE), P(0, span / 2, yR), P(L, span / 2, yR), P(L, span, yE))
+      add('roof', P(0, 0, yE), P(L, 0, yE), P(L, span / 2, yR), P(0, span / 2, yR))
+      add('roof', P(0, span, yE), P(0, span / 2, yR), P(L, span / 2, yR), P(L, span, yE))
       // gable end walls, set back to the wall line
       const ins = OH, ySet = y0
       const yAt = (v: number) => yE + (h * Math.min(v, span - v)) / (span / 2)
-      for (const u of [ins, L - ins]) {
-        tri(P(u, ins, ySet), P(u, span / 2, yR), P(u, span - ins, ySet), gables)
-        tri(P(u, ins, ySet), P(u, ins, yAt(ins)), P(u, span / 2, yR), gables)
-        tri(P(u, span - ins, ySet), P(u, span / 2, yR), P(u, span - ins, yAt(span - ins)), gables)
-      }
+      for (const u of [ins, L - ins]) add('gable', P(u, ins, ySet), P(u, ins, yAt(ins)), P(u, span / 2, yR), P(u, span - ins, yAt(span - ins)), P(u, span - ins, ySet))
       return
     }
     // hip
     const r0 = Math.min(span / 2, L / 2)
-    quad(P(0, 0, yE), P(L, 0, yE), P(L - r0, span / 2, yR), P(r0, span / 2, yR))
-    quad(P(L, span, yE), P(0, span, yE), P(r0, span / 2, yR), P(L - r0, span / 2, yR))
-    tri(P(0, span, yE), P(0, 0, yE), P(r0, span / 2, yR))
-    tri(P(L, 0, yE), P(L, span, yE), P(L - r0, span / 2, yR))
+    add('roof', P(0, 0, yE), P(L, 0, yE), P(L - r0, span / 2, yR), P(r0, span / 2, yR))
+    add('roof', P(L, span, yE), P(0, span, yE), P(r0, span / 2, yR), P(L - r0, span / 2, yR))
+    add('roof', P(0, span, yE), P(0, 0, yE), P(r0, span / 2, yR))
+    add('roof', P(L, 0, yE), P(L, span, yE), P(L - r0, span / 2, yR))
   })
+  return { faces, boxes }
+}
+
+export function buildRoof(rects: Rect[], style: RoofStyle, wallH: number, mats: { roof: THREE.Material; wall: THREE.Material; fascia: THREE.Material }, o: RoofOpts = {}): THREE.Group {
+  const g = new THREE.Group()
+  if (style === 'none' || !rects.length) return g
+  const { faces, boxes } = roofGeometry(rects, style, wallH, o)
+  for (const b of boxes) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), b.kind === 'slab' ? mats.wall : mats.fascia)
+    m.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2)
+    m.castShadow = true
+    m.receiveShadow = b.kind === 'slab'
+    g.add(m)
+  }
+  // faces are convex: fan them into triangles
+  const tris: number[] = []
+  const gables: number[] = []
+  for (const f of faces) {
+    const out = f.kind === 'roof' ? tris : gables
+    for (let i = 1; i + 1 < f.pts.length; i++) out.push(...f.pts[0], ...f.pts[i], ...f.pts[i + 1])
+  }
 
   if (tris.length) {
     const geo = new THREE.BufferGeometry()
