@@ -11,6 +11,7 @@ import type { Opening, Project as PlanPx, Pt, RoomLabel, Wall } from './types'
 import { uid } from './types'
 import { wallBounds } from './geometry'
 import type { SheetOptions } from './drawing/sheet'
+import type { Stair } from './build/levels'
 import { normaliseEnv, type Environment } from './env/model'
 
 export type { PlanPx }
@@ -24,6 +25,9 @@ export interface Underlay {
   mPerPx: number
   /** how the scale was found, shown to the user */
   note: string
+  /** where the drawing's top-left corner sits on the plan, m (a floor's own drawing, lined up with the floor below) */
+  ox?: number
+  oy?: number
 }
 
 /** A placed object (furniture, fittings). Phase 1 fills these in; v3 files already carry the list. */
@@ -63,6 +67,10 @@ export interface Level {
   objects: SceneObject[]
   /** dimensions placed with the Dimension tool */
   dims?: DimLine[]
+  /** stairs starting on this level, climbing to the next */
+  stairs?: Stair[]
+  /** this floor's own drawing (an upper floor read from its own plan); else the project's */
+  underlay?: Underlay
 }
 
 export interface Project {

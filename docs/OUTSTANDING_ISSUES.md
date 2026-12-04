@@ -41,7 +41,7 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | E7 | Neighbouring houses are simple massing models by design (secondary), with no interiors. | Low | — | — |
 | E8 | The storage racks come from a model file the project owner supplied (`Storage_racks.fbx`, a Blender 3.2 export). Its original source and licence aren't recorded; confirm them before a public release. The file had no textures, so the racks use the app's plain finishes. | Medium (licence) | `catalog.ts` source/licence fields. | Owner to confirm. |
 | E9 | Racks are one piece each: shelves can't be moved or counted, and nothing can be put on them. | Low | — | Later, if needed. |
-| E10 | Furniture is placed on the ground floor. On an upper floor it needs its *Above ground* value set by hand to the floor height, and the automatic furniture there doesn't step aside. | Medium | `scene.ts` groundAt. | With multi-storey selection. |
+| E10 | Furniture already placed doesn't move with its floor when the floor's level changes in Floor settings; set its *Above ground* again. | Low | `Studio.tsx` floor picker. | Store the floor on the object. |
 | E11 | The Studio still frames the whole plot: to furnish a room you zoom in, and with the roof on (the default) the inside is hidden. Choose Roof: none in the 3D view first. | Low | — | A "look inside" view in the Studio. |
 
 ## Drawings
@@ -52,6 +52,8 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | D2 | Dimensions are drawn as lines and text, not CAD dimension objects, so they don't update when the DXF is edited. | Medium | `dxf.ts`. | Move the DXF to R2000+ with DIMENSION entities and hatching. |
 | D3 | Automatic chains cover walls that run straight across or down; angled walls and internal room-by-room sizes need the Dimension tool. | Low | `plan.ts` dimensions(). | Automatic internal chains. |
 | D4 | On a large plan at 1:200, short dimension figures and room names in small rooms can overlap. Choosing A1 or A2 at 1:100 avoids it. | Low | Mbweni villa on A3. | Smarter placement. |
+| D6 | Stairs have no handrails or balustrades, in 3D or on the drawings, and the hole in the slab above has no guard rail. A stair through a wall is not flagged. | Medium | `levels.ts`, `viewer.ts`. | With the rule checks (section 4). |
+| D7 | Stairs are straight or U-turn only; no L-shaped, winder or spiral stairs, and no external stairs. | Low | `stairShape`. | Later. |
 | D5 | IFC doors and windows are simple panels (no frames or leaves), and spaces are the clear floor between walls. | Low | `ifc.ts`. | With door and window families. |
 
 ## Platform and verification

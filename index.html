@@ -83,6 +83,7 @@
         <span class="stepnum" id="stepNum">02</span>
         <div><h2 id="stepTitle">Analyse</h2><p id="stepLead"></p></div>
       </div>
+      <div class="floorbar" id="floorBar" hidden></div>
       <div class="panel-body" id="stepBody"></div>
       <div class="inspect" id="inspect"></div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
@@ -118,6 +119,7 @@
         <label><input type="checkbox" id="tTurn" checked /><span>Turntable</span></label>
         <label title="Compare the building with and without its surroundings"><input type="checkbox" id="tEnv" /><span>Surroundings</span></label>
       </div>
+      <label class="hud-sel" id="floorShowWrap" hidden>Show <select id="floorShow"></select></label>
       <label class="hud-sel">Roof <select id="roof"></select></label>
       <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>3.0</option><option>3.3</option><option>3.6</option></select> m</label>
       <div class="hud-actions">
@@ -164,7 +166,7 @@
     <p>Walls are found automatically when they run straight across or down. Draw angled walls by hand with Shift held. One floor at a time, and only page 1 of a PDF.</p>
     <p class="mute">Your plan never leaves your browser: walls, doors, windows and labels are all read on your device.</p>
     <p class="mute t-touch">On a phone or tablet: pinch to zoom and drag with two fingers to move around the plan; tap a wall, door or window to change it. In 3D, drag to turn, pinch to zoom, and tap <b>Walk in</b> to walk with the arrow pad. The step panel slides up and down by its handle.</p>
-    <p class="mute t-desk">Shortcuts: <kbd>V</kbd> select · <kbd>W</kbd> wall (drag, or click point to point; type a length and <kbd>Enter</kbd> for an exact wall; double-click or <kbd>Esc</kbd> to finish) · <kbd>R</kbd> room · <kbd>T</kbd> trace a wall · <kbd>X</kbd> flip door swing (<kbd>Shift X</kbd> hinge) · double-click a wall to split · <kbd>D</kbd> door · <kbd>N</kbd> window · <kbd>L</kbd> name a room · <kbd>S</kbd> set the scale · <kbd>M</kbd> tape measure · arrow keys nudge the selection (<kbd>Shift</kbd> for 50 cm) · <kbd>F</kbd> fit · <kbd>Ctrl Z</kbd> undo · <kbd>Delete</kbd> remove</p>
+    <p class="mute t-desk">Shortcuts: <kbd>V</kbd> select · <kbd>W</kbd> wall (drag, or click point to point; type a length and <kbd>Enter</kbd> for an exact wall; double-click or <kbd>Esc</kbd> to finish) · <kbd>R</kbd> room · <kbd>T</kbd> trace a wall · <kbd>X</kbd> flip door swing (<kbd>Shift X</kbd> hinge) · double-click a wall to split · <kbd>D</kbd> door · <kbd>N</kbd> window · <kbd>L</kbd> name a room · <kbd>S</kbd> set the scale · <kbd>M</kbd> tape measure · <kbd>K</kbd> dimension · <kbd>U</kbd> stair (drag the way up) · arrow keys nudge the selection (<kbd>Shift</kbd> for 50 cm) · <kbd>F</kbd> fit · <kbd>Ctrl Z</kbd> undo · <kbd>Delete</kbd> remove</p>
     <div class="row"><a class="btn-line" href="/status" target="_blank" rel="noopener">System status</a><button class="btn-red" id="helpClose" type="button">Close</button></div>
   </div>
 </div>

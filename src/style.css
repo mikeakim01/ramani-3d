@@ -418,6 +418,14 @@ td:last-child { text-align: right; padding-left: 12px }
 .overlay .gap-line { stroke: #111; opacity: .7; pointer-events: none }
 .overlay .measure-tag { pointer-events: none }
 .overlay .tape { stroke: var(--giallo); stroke-dasharray: 6 4; pointer-events: none }
+.overlay .stair .st-fill { fill: rgb(255 255 255 / 0.75); stroke: none; cursor: move }
+.overlay .stair .st-edge { fill: none; stroke: #222 }
+.overlay .stair .st-treads, .overlay .stair .st-path { fill: none; stroke: #222; pointer-events: none }
+.overlay .stair text { fill: #222; stroke: #fff; paint-order: stroke; font-weight: 800; pointer-events: none }
+.overlay .stair.on .st-edge, .overlay .stair.on .st-treads, .overlay .stair.on .st-path { stroke: var(--rosso) }
+.overlay .stair.below { pointer-events: none; opacity: .55 }
+.overlay .stair.below .st-edge, .overlay .stair.below .st-treads { stroke-dasharray: 4 3 }
+.overlay .stair.draft { pointer-events: none; opacity: .8 }
 .overlay .dimln path { stroke: #1d4fd6; fill: none }
 .overlay .dimln path.hit { stroke: transparent; pointer-events: stroke; cursor: pointer }
 .overlay .dimln text { fill: #1d4fd6; stroke: #fff; paint-order: stroke; font-weight: 700; pointer-events: none }
@@ -718,3 +726,12 @@ td:last-child { text-align: right; padding-left: 12px }
 .draw-fit { font-size: 14px !important; color: var(--mute); min-height: 1.4em }
 @media (max-width: 560px) { .draw-grid { grid-template-columns: 1fr } }
 .buildup { font-size: 12.5px; color: var(--mute); margin: -4px 0 4px; line-height: 1.4 }
+
+/* floors */
+.floorbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 20px; border-bottom: 1px solid var(--line) }
+.floorbar .fb-label { font: 700 11px var(--font); text-transform: uppercase; letter-spacing: 0.1em; color: var(--mute) }
+.floorbar select { flex: 1 1 160px; min-width: 0; font: inherit; padding: 6px 8px; background: var(--bg); color: inherit; border: 1px solid var(--line) }
+.radio-list { display: grid; gap: 8px }
+.radio-list label { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; cursor: pointer; line-height: 1.35 }
+.radio-list input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--rosso); flex: none }
+.sheet-card .draw-grid input[type='number'] { font-size: 16px }

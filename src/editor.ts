@@ -2,8 +2,9 @@ import type { DoorStyle, Opening, Pt, Room, Wall, WindowStyle } from './types'
 import { level, wallsToMetres, type DimLine, type Level, type Project } from './model'
 import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
 import { freeStretch } from './geometry'
+import { levelAbove, levelBelow, newStair, stairShape, storeyRise, underlayOf, type Stair } from './build/levels'
 
-export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'label' | 'pan' | 'entrance'
+export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'stair' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
 export type Sel =
   | { kind: 'wall'; id: string }
@@ -11,6 +12,7 @@ export type Sel =
   | { kind: 'label'; id: string }
   | { kind: 'room'; id: string }
   | { kind: 'dim'; id: string }
+  | { kind: 'stair'; id: string }
   | null
 
 interface Snap { p: Pt; kind: 'end' | 'wall' | 'align' | 'free'; guides: [Pt, Pt][] }
@@ -30,7 +32,7 @@ export class Editor {
   private img: HTMLImageElement
   private svg: SVGSVGElement
   private draft: SVGGElement
-  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } = null
+  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } | { type: 'stair'; id: string; q0: Pt; x: number; y: number; moved: boolean } | { type: 'newstair'; a: Pt } = null
   private scaleA: Pt | null = null
   /** tape measure: first end while measuring, and where the press started (a drag measures too) */
   private tapeA: Pt | null = null
@@ -91,7 +93,11 @@ export class Editor {
   /** the level being edited */
   private get lv(): Level { return level(this.p) }
   /** metres per drawing pixel */
-  private get m() { return this.p.underlay.mPerPx }
+  /** the drawing under the floor being edited, and where its corner sits on the plan */
+  private get ul() { return underlayOf(this.p, level(this.p)) }
+  private get m() { return this.ul.mPerPx }
+  private get ox() { return this.ul.ox ?? 0 }
+  private get oy() { return this.ul.oy ?? 0 }
   /** metres per screen pixel at the current zoom: for snap distances, handles and line widths */
   private get u() { return this.m / this.z }
 
@@ -100,18 +106,22 @@ export class Editor {
    * (its viewBox is the drawing's size in metres), so the model needs no conversion to draw.
    */
   setProject(p: Project, rooms: Room[], fit = false) {
-    const imgChanged = this.p?.underlay.image !== p.underlay.image
+    const next = underlayOf(p, level(p))
+    const imgChanged = !this.p || this.ul.image !== next.image || this.ul.w !== next.w
     if (imgChanged) this.ink = null
     this.p = p
     this.rooms = rooms
-    const { w, h, image, mPerPx } = p.underlay
+    const { w, h, image, mPerPx } = next
+    const ox = next.ox ?? 0, oy = next.oy ?? 0
     if (imgChanged) {
       if (image) this.img.src = image
       else this.img.removeAttribute('src')
     }
     this.img.style.width = `${w}px`
     this.img.style.height = `${h}px`
-    this.svg.setAttribute('viewBox', `0 0 ${w * mPerPx} ${h * mPerPx}`)
+    this.svg.setAttribute('viewBox', `${ox} ${oy} ${w * mPerPx} ${h * mPerPx}`)
+    // a floor moved to line up with the one below, or walls drawn past the drawing, still show
+    this.svg.style.overflow = 'visible'
     this.svg.setAttribute('width', String(w))
     this.svg.setAttribute('height', String(h))
     this.svg.style.width = `${w}px`
@@ -159,7 +169,7 @@ export class Editor {
     if (!this.p) return
     this.autoFit = true
     const W = this.el.clientWidth || 600, H = this.el.clientHeight || 400
-    const { w, h } = this.p.underlay
+    const { w, h } = this.ul
     this.z = Math.min(W / w, H / h) * 0.94
     this.tx = (W - w * this.z) / 2
     this.ty = (H - h * this.z) / 2
@@ -181,7 +191,7 @@ export class Editor {
   /** pointer → plan position in metres */
   private toPlan(e: { clientX: number; clientY: number }): Pt {
     const r = this.el.getBoundingClientRect()
-    return { x: ((e.clientX - r.left - this.tx) / this.z) * this.m, y: ((e.clientY - r.top - this.ty) / this.z) * this.m }
+    return { x: ((e.clientX - r.left - this.tx) / this.z) * this.m + this.ox, y: ((e.clientY - r.top - this.ty) / this.z) * this.m + this.oy }
   }
 
   // ---------------------------------------------------------------- render
@@ -224,6 +234,11 @@ export class Editor {
       const fs = 13 * sw
       parts.push(`<g class="lbl${on}" data-label="${l.id}" transform="translate(${l.p.x},${l.p.y})"><circle r="${5 * sw}" stroke-width="${1.5 * sw}" fill="${roomColor(l.type)}"/><text x="${8 * sw}" y="${4 * sw}" font-size="${fs}" stroke-width="${3 * sw}">${esc(l.name)}</text></g>`)
     }
+    // stairs from this floor (UP), and those coming up from the floor below (DN, dashed)
+    parts.push('</g><g class="stairs">')
+    for (const st of this.lv.stairs ?? []) parts.push(this.stairSvg(st, this.sel?.kind === 'stair' && this.sel.id === st.id))
+    const bi = levelBelow(this.p, this.p.active)
+    if (bi !== undefined) for (const st of this.p.levels[bi].stairs ?? []) parts.push(this.stairSvg(st, false, false, bi))
     parts.push('</g><g class="dims">')
     for (const dl of this.lv.dims ?? []) parts.push(this.dimSvg(dl, this.sel?.kind === 'dim' && this.sel.id === dl.id))
     parts.push('</g>')
@@ -290,6 +305,13 @@ export class Editor {
           if (lbl) { this.select({ kind: 'label', id: lbl.dataset.label! }); this.drag = { type: 'label', id: lbl.dataset.label! }; return }
           const dm = target.closest('[data-dim]') as SVGElement | null
           if (dm) { this.select({ kind: 'dim', id: dm.dataset.dim! }); return }
+          const sg = target.closest('[data-stair]') as SVGElement | null
+          if (sg && sg.dataset.stair) {
+            const st = (this.lv.stairs ?? []).find((x) => x.id === sg.dataset.stair)!
+            this.select({ kind: 'stair', id: st.id })
+            this.drag = { type: 'stair', id: st.id, q0: q, x: st.x, y: st.y, moved: false }
+            return
+          }
           const op = target.closest('[data-op]') as SVGElement | null
           if (op) { this.select({ kind: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }); this.drag = { type: 'opening', wallId: op.dataset.wall!, id: op.dataset.op! }; return }
           const hit = this.hitWall(q)
@@ -352,6 +374,10 @@ export class Editor {
           this.drawScale(this.scaleA, q)
           this.scaleA = null
           if (d / this.u > 4) this.onScalePicked(d / this.m)
+          return
+        }
+        case 'stair': {
+          this.drag = { type: 'newstair', a: this.snap(q).p }
           return
         }
         case 'dim': {
@@ -499,6 +525,15 @@ export class Editor {
         const l = this.lv.labels.find((x) => x.id === d.id)!
         l.p = q
         this.render()
+      } else if (d.type === 'stair') {
+        const st = (this.lv.stairs ?? []).find((x) => x.id === d.id)!
+        if (Math.hypot(q.x - d.q0.x, q.y - d.q0.y) > 0.02) d.moved = true
+        st.x = d.x + q.x - d.q0.x
+        st.y = d.y + q.y - d.q0.y
+        this.render()
+      } else if (d.type === 'newstair') {
+        const st = this.stairGhost(d.a, q, e.shiftKey)
+        this.draft.innerHTML = this.stairSvg(st, false, true)
       }
     })
 
@@ -536,6 +571,14 @@ export class Editor {
       } else if (d.type === 'resize') {
         this.draft.innerHTML = ''
         this.onChange('commit', 'Resize opening')
+      } else if (d.type === 'stair') {
+        if (d.moved) this.onChange('commit', 'Move stair')
+      } else if (d.type === 'newstair') {
+        const st = this.stairGhost(d.a, this.toPlan(e), e.shiftKey)
+        ;(this.lv.stairs ??= []).push(st)
+        this.draft.innerHTML = ''
+        this.onChange('commit', 'Add stair')
+        this.select({ kind: 'stair', id: st.id })
       } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') {
         if (d.type === 'opening') this.draft.innerHTML = ''
         this.onChange('commit', d.type === 'end' ? 'Move wall end' : d.type === 'opening' ? 'Move opening' : 'Move name')
@@ -814,6 +857,12 @@ export class Editor {
       if (Math.abs(along) < 1e-6) return false
       o.at = Math.max(o.w / 2, Math.min(L - o.w / 2, o.at + along))
       label = 'Move opening'
+    } else if (s.kind === 'stair') {
+      const st = (this.lv.stairs ?? []).find((x) => x.id === s.id)
+      if (!st) return false
+      st.x += dx
+      st.y += dy
+      label = 'Move stair'
     } else if (s.kind === 'label') {
       const l = this.lv.labels.find((x) => x.id === s.id)
       if (!l) return false
@@ -937,10 +986,10 @@ export class Editor {
    */
   private traceAt(qm: Pt): Wall | null {
     // the drawing is read in its own pixels; the wall comes back in metres
-    const m = this.m
-    const q = { x: qm.x / m, y: qm.y / m }
+    const m = this.m, ox = this.ox, oy = this.oy
+    const q = { x: (qm.x - ox) / m, y: (qm.y - oy) / m }
     if (!this.ink) {
-      const W = this.p.underlay.w, H = this.p.underlay.h
+      const W = this.ul.w, H = this.ul.h
       const c = document.createElement('canvas')
       c.width = W; c.height = H
       const g = c.getContext('2d', { willReadFrequently: true })!
@@ -1010,9 +1059,9 @@ export class Editor {
     let a: Pt = horiz ? { x: s0, y: c0 } : { x: c0, y: s0 }
     let b: Pt = horiz ? { x: s1, y: c0 } : { x: c0, y: s1 }
     // snap the ends onto existing walls (snapping works in metres)
-    const sa = this.snap({ x: a.x * m, y: a.y * m }), sb = this.snap({ x: b.x * m, y: b.y * m })
-    if (sa.kind === 'end' || sa.kind === 'wall') a = horiz ? { x: sa.p.x / m, y: c0 } : { x: c0, y: sa.p.y / m }
-    if (sb.kind === 'end' || sb.kind === 'wall') b = horiz ? { x: sb.p.x / m, y: c0 } : { x: c0, y: sb.p.y / m }
+    const sa = this.snap({ x: a.x * m + ox, y: a.y * m + oy }), sb = this.snap({ x: b.x * m + ox, y: b.y * m + oy })
+    if (sa.kind === 'end' || sa.kind === 'wall') a = horiz ? { x: (sa.p.x - ox) / m, y: c0 } : { x: c0, y: (sa.p.y - oy) / m }
+    if (sb.kind === 'end' || sb.kind === 'wall') b = horiz ? { x: (sb.p.x - ox) / m, y: c0 } : { x: c0, y: (sb.p.y - oy) / m }
     // gaps become openings: thin lines along the gap mean a window, otherwise a door
     const start = horiz ? a.x : a.y
     const openings: Opening[] = gaps.map(({ g0, g1 }): Opening => {
@@ -1028,11 +1077,45 @@ export class Editor {
         : { id: uid('o'), kind: 'door', at: (g0 + g1) / 2 - start, w, style: w * m > 1.25 ? 'double' : 'single', hinge: 'a', side: 1 }
     }).filter((o) => o.at - o.w / 2 >= 0 && o.at + o.w / 2 <= Math.abs((horiz ? b.x : b.y) - start))
     if (s0 > s1) return null
-    return wallsToMetres([{ id: uid('w'), a, b, t: T, openings }], m)[0]
+    const wm = wallsToMetres([{ id: uid('w'), a, b, t: T, openings }], m)[0]
+    return { ...wm, a: { x: wm.a.x + ox, y: wm.a.y + oy }, b: { x: wm.b.x + ox, y: wm.b.y + oy } }
   }
 
   /** short message for the status line */
   onHint: (text: string) => void = () => {}
+
+  /** a new stair from its foot `a` towards q (quarter turns; Shift: 15° steps) */
+  private stairGhost(a: Pt, q: Pt, free: boolean): Stair {
+    const d = Math.hypot(q.x - a.x, q.y - a.y)
+    const step = free ? Math.PI / 12 : Math.PI / 2
+    const dir = d < 0.3 ? -Math.PI / 2 : Math.round(Math.atan2(q.y - a.y, q.x - a.x) / step) * step
+    return newStair(a, dir)
+  }
+
+  /**
+   * A stair on the plan: outline, a line per tread, the walking line with its arrow, and
+   * UP at the foot. Drawn from the floor above (`fromBelow`), it reads DN and is dashed.
+   */
+  private stairSvg(st: Stair, on = false, draft = false, fromBelow?: number) {
+    const sw = this.u
+    const li = fromBelow ?? this.p.active
+    const sh = stairShape(st, storeyRise(this.p, li))
+    const pts = (ps: Pt[]) => ps.map((p) => `${p.x},${p.y}`).join(' ')
+    const lines = sh.steps.map((q) => `M${q.corners[1].x},${q.corners[1].y}L${q.corners[2].x},${q.corners[2].y}`).join('')
+    const path = sh.path
+    const end = path[path.length - 1], prev = path[path.length - 2]
+    const ang = Math.atan2(end.y - prev.y, end.x - prev.x), ah = 0.25
+    const head = `M${end.x - ah * Math.cos(ang - 0.45)},${end.y - ah * Math.sin(ang - 0.45)}L${end.x},${end.y}L${end.x - ah * Math.cos(ang + 0.45)},${end.y - ah * Math.sin(ang + 0.45)}`
+    const lab = fromBelow !== undefined ? 'DN' : 'UP'
+    const t = path[0]
+    const noAbove = fromBelow === undefined && levelAbove(this.p, this.p.active) === undefined
+    return `<g class="stair${on ? ' on' : ''}${draft ? ' draft' : ''}${fromBelow !== undefined ? ' below' : ''}" data-stair="${draft || fromBelow !== undefined ? '' : st.id}">` +
+      `<polygon class="st-fill" points="${pts(sh.outline)}"/>` +
+      `<path class="st-treads" d="${lines}" stroke-width="${1 * sw}"/>` +
+      `<polygon class="st-edge" points="${pts(sh.outline)}" stroke-width="${1.6 * sw}"/>` +
+      `<polyline class="st-path" points="${pts(path)}" stroke-width="${1.3 * sw}"/><path class="st-path" d="${head}" stroke-width="${1.3 * sw}"/>` +
+      `<text x="${t.x}" y="${t.y}" font-size="${11 * sw}" stroke-width="${3 * sw}" text-anchor="middle" dy="${-5 * sw}">${lab}${noAbove ? '?' : ''}</text></g>`
+  }
 
   /** signed distance of q from the line a→b, to its left */
   private dimOffset(a: Pt, b: Pt, q: Pt) {

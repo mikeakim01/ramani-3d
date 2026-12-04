@@ -5,6 +5,7 @@
  */
 import type { Project } from '../model'
 import { planDrawing, type PlanDrawing, type Weight } from './plan'
+import { stairsOnPlan, underlayOf } from '../build/levels'
 import { Page, pdfFile, type P } from './pdf'
 
 export type Paper = 'A1' | 'A2' | 'A3' | 'A4'
@@ -55,7 +56,7 @@ export function fitScale(p: Project, levelIndex: number, o: SheetOptions): { sca
   const a = drawingArea(o.paper)
   const aw = a.x1 - a.x0 - 16, ah = a.y1 - a.y0 - 34
   const lv = p.levels[levelIndex]
-  const draw = (s: number) => planDrawing(lv, p.underlay, { scale: s, dims: o.dims, rooms: o.rooms, areas: o.areas })
+  const draw = (s: number) => planDrawing(lv, underlayOf(p, lv), { scale: s, dims: o.dims, rooms: o.rooms, areas: o.areas, stairs: stairsOnPlan(p, levelIndex) })
   if (o.scale !== 'auto') return { scale: o.scale, d: draw(o.scale) }
   for (const s of AUTO) {
     const d = draw(s)

@@ -15,6 +15,7 @@ import { aiErrorText, aiMode, readPlanWithClaude } from './ai'
 import { runPipeline } from './pipeline'
 import { ROOF_STYLES, type RoofStyle } from './roof'
 import { thicknessOf, wallType, wallTypeById, WALL_TYPES } from './build/walltypes'
+import { addFloor, alignToBelow, levelAbove, levelsByHeight, shiftLevel, stairShape, storeyRise, underlayOf, type NewFloorFrom } from './build/levels'
 import { DOOR_STYLES, DOOR_WIDTHS, WALL_THICKNESS, WINDOW_STYLES, WINDOW_WIDTHS, styleOf, type DoorStyle, type WindowStyle } from './types'
 import type { TextBox } from './ocr'
 import { Loader } from './loader'
@@ -38,7 +39,9 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   const P = () => ps.project
   /** the level being edited, and room finding on it (all in metres) */
   const lv = () => level(P())
-  const roomPlan = () => planOfLevel(lv(), P().underlay)
+  const roomPlan = () => planOfLevel(lv(), underlayOf(P(), lv()))
+  /** the lowest floor: the main entrance and the walk start there */
+  const groundLevel = () => P().levels[levelsByHeight(P())[0]]
   let step = 1
   let reached = 1
   let isDemo = false
@@ -46,6 +49,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   let aiReady = false
   let sens = 1
   const opts: { furniture: boolean; underlay: boolean; labels: boolean } = { furniture: true, underlay: false, labels: true }
+  /** 3D: show floors up to this one (undefined: all, with the roof) */
+  let showUpTo: number | undefined
   type Stage = { id: string; label: string; state: 'wait' | 'run' | 'done' | 'skip'; detail: string }
   let stages: Stage[] = []
   let lastMatch: { score: number; best: string; tries: number } | null = null
@@ -58,7 +63,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   const STEPS: Record<number, StepDef> = {
     2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
-    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'dim', 'tape', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'stair', 'dim', 'tape', 'pan'] },
     5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'dim', 'tape', 'pan'] },
     6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'dim', 'tape', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
@@ -71,6 +76,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
     label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
+    stair: { label: 'Stair · drag from its foot the way it goes up', key: 'U', icon: 'M4 20h4v-4h4v-4h4V8h4' },
     dim: { label: 'Dimension · click two points, then where the line goes', key: 'K', icon: 'M3 17h18M3 13v8M21 13v8M8 17l-2 2M18 17l-2 2M7 5h10' },
     tape: { label: 'Tape measure · click two points', key: 'M', icon: 'M4 8h16v8H4zM8 8v3M12 8v4M16 8v3' },
     scale: { label: 'Measure', key: 'S', icon: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2' },
@@ -145,6 +151,13 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       li.classList.toggle('locked', s > reached || (s > 1 && !P().underlay.image))
     }
     document.querySelector<HTMLLIElement>(`#stepper li[data-step="${n}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' })
+    if ((n === 3 || n === 7) && lv() !== groundLevel()) {
+      // the scale and the main entrance belong to the ground floor
+      P().active = P().levels.indexOf(groundLevel())
+      rooms = findRooms(roomPlan())
+      refreshCandidates()
+      editor.setProject(P(), rooms, true)
+    }
     if (n >= 2 && n <= 7) {
       const d = STEPS[n]
       $('stepNum').textContent = String(n).padStart(2, '0')
@@ -161,6 +174,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       renderPanel()
       requestAnimationFrame(() => { editor.fit(); editor.render() })
     }
+    renderFloorBar()
     if (n === 8) openStudio()
     else if (viewer && viewer.mode === 'walk') viewer.setMode('orbit')
     if (n !== 8 && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
@@ -283,10 +297,11 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   function undo() { afterHistory('Undone', ps.undo()) }
   function redo() { afterHistory('Redone', ps.redo()) }
   function refreshCandidates() {
-    doorsOut = exteriorDoors(roomPlan())
+    const g = groundLevel()
+    doorsOut = exteriorDoors(planOfLevel(g, underlayOf(P(), g)))
     const e = P().entrance
-    if (e && !lv().walls.some((w) => w.id === e.wallId && w.openings.some((o) => o.id === e.openingId && o.kind === 'door'))) P().entrance = null
-    editor.candidates = new Set(doorsOut.map((d) => d.openingId))
+    if (e && !P().levels.some((l) => l.walls.some((w) => w.id === e.wallId && w.openings.some((o) => o.id === e.openingId && o.kind === 'door')))) P().entrance = null
+    editor.candidates = new Set(lv() === g ? doorsOut.map((d) => d.openingId) : [])
     editor.entranceId = P().entrance?.openingId ?? null
   }
   function refresh() {
@@ -295,8 +310,157 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     editor.setProject(P(), rooms)
     ;($('undo') as HTMLButtonElement).disabled = !ps.canUndo
     ;($('redo') as HTMLButtonElement).disabled = !ps.canRedo
-    if (step >= 2 && step <= 7) renderPanel()
+    if (step >= 2 && step <= 7) { renderPanel(); renderFloorBar() }
     if (step === 8) buildModel(false)
+  }
+
+  // ------------------------------------------------------------------ floors
+  const levelLabel = (i: number) => {
+    const l = P().levels[i]
+    const e = l.elevation
+    return `${l.name || `Level ${i + 1}`} (${e >= 0 ? '+' : '−'}${Math.abs(e).toFixed(3)})`
+  }
+  function switchFloor(i: number) {
+    if (i === P().active || !P().levels[i]) return
+    P().active = i
+    editor.sel = null
+    rooms = findRooms(roomPlan())
+    refreshCandidates()
+    editor.setProject(P(), rooms, true)
+    if (step >= 2 && step <= 7) { renderPanel(); renderFloorBar() }
+    if (step === 8) buildModel(false)
+    persist()
+    status(`Editing the ${P().levels[i].name.toLowerCase() || 'floor'}.`)
+  }
+  function renderFloorBar() {
+    const bar = $('floorBar')
+    bar.hidden = !(step >= 4 && step <= 6)
+    if (bar.hidden) return
+    bar.replaceChildren()
+    const sel = document.createElement('select')
+    sel.setAttribute('aria-label', 'Floor')
+    for (const i of [...levelsByHeight(P())].reverse()) sel.append(new Option(levelLabel(i), String(i)))
+    sel.value = String(P().active)
+    sel.onchange = () => switchFloor(Number(sel.value))
+    const add = el('button', 'btn-line sm', '+ Floor') as HTMLButtonElement
+    add.type = 'button'
+    add.title = 'Add a floor above'
+    add.onclick = () => addFloorDialog()
+    const set = el('button', 'btn-line sm', 'Floor settings') as HTMLButtonElement
+    set.type = 'button'
+    set.onclick = () => floorSettings()
+    const lab = el('span', 'fb-label', 'Floor')
+    bar.append(lab, sel, add, set)
+  }
+  /** a small dialog: title, intro, body, and buttons; resolves with the button pressed */
+  function dialog(titleText: string, intro: string, body: HTMLElement[], buttons: { label: string; value: string; red?: boolean }[]): Promise<string | null> {
+    return new Promise((done) => {
+      const m = el('div', 'modal')
+      const f = el('form', 'sheet-card') as HTMLFormElement
+      const row = el('div', 'row')
+      const close = (v: string | null) => { m.remove(); done(v) }
+      for (const b of buttons) {
+        const x = el('button', b.red ? 'btn-red sm' : 'btn-line sm', b.label) as HTMLButtonElement
+        x.type = b.red ? 'submit' : 'button'
+        x.onclick = (e) => { e.preventDefault(); close(b.value) }
+        row.append(x)
+      }
+      f.append(el('h2', '', titleText), el('p', 'mute', intro), ...body, row)
+      f.onsubmit = (e) => { e.preventDefault(); close(buttons.find((b) => b.red)?.value ?? null) }
+      m.append(f)
+      m.onclick = (e) => { if (e.target === m) close(null) }
+      m.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(null) })
+      document.body.append(m)
+      ;(f.querySelector('input, select, button') as HTMLElement | null)?.focus()
+    })
+  }
+  async function addFloorDialog() {
+    const order = levelsByHeight(P())
+    const top = P().levels[order[order.length - 1]]
+    const opts2: { v: string; label: string }[] = [
+      { v: 'outside', label: `The outside walls of the ${top.name.toLowerCase()}, with their windows (doors become windows)` },
+      { v: 'all', label: `All the walls of the ${top.name.toLowerCase()}` },
+      { v: 'file', label: 'Read it from its own drawing (PDF or image), lined up with the floor below' },
+      { v: 'empty', label: 'Nothing: I’ll draw it' },
+    ]
+    const box = el('div', 'radio-list')
+    opts2.forEach((o, k) => {
+      const l = el('label')
+      const r = document.createElement('input')
+      r.type = 'radio'; r.name = 'from'; r.value = o.v; r.checked = k === 0
+      l.append(r, ` ${o.label}`)
+      box.append(l)
+    })
+    const res = await dialog('Add a floor', `The new floor goes above the ${top.name.toLowerCase()}, ${top.wallHeight.toFixed(2)} m walls plus a 150 mm slab up. Start it with:`, [box], [{ label: 'Cancel', value: 'cancel' }, { label: 'Add floor', value: 'ok', red: true }])
+    if (res !== 'ok') return
+    const from = (box.querySelector('input:checked') as HTMLInputElement).value
+    if (from === 'file') {
+      const inp = document.createElement('input')
+      inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp,application/pdf,.pdf'
+      inp.onchange = () => { const f = inp.files?.[0]; if (f) void readFloorFile(f) }
+      inp.click()
+      return
+    }
+    const i = addFloor(P(), from as NewFloorFrom)
+    P().active = i
+    commit(`Add ${P().levels[i].name.toLowerCase()}`)
+    editor.setProject(P(), rooms, true)
+    status(`${P().levels[i].name} added at +${P().levels[i].elevation.toFixed(3)} m. Draw its walls, or add a stair on the floor below (U).`)
+  }
+  /** read an upper floor from its own drawing, then line it up with the floor below */
+  async function readFloorFile(file: File) {
+    status('Reading the floor’s drawing… this takes a little while.')
+    try {
+      const pl = await loadPlanFile(file)
+      const img = await loadImage(pl.dataUrl)
+      const base = { ...emptyPlanPx(), name: pl.name || file.name, image: pl.dataUrl, imgW: pl.w, imgH: pl.h }
+      const res = await runPipeline(img, base, { ai: false, demo: false, texts: pl.texts }, { stage: (t) => status(`${t}…`), attempts: () => {}, candidate: () => {} }, new AbortController().signal)
+      const read = fromPx(res.project)
+      const order = levelsByHeight(P())
+      const below = P().levels[order[order.length - 1]]
+      const i = addFloor(P(), 'empty')
+      const nl = P().levels[i]
+      nl.walls = level(read).walls
+      nl.labels = level(read).labels
+      nl.underlay = read.underlay
+      const m = alignToBelow(nl, below)
+      P().active = i
+      commit(`Add ${nl.name.toLowerCase()} from its drawing`)
+      editor.setProject(P(), rooms, true)
+      status(`${nl.name} read: ${nl.walls.length} walls, ${nl.labels.length} names, moved ${fmt(Math.hypot(m.dx, m.dy))} m to sit on the floor below. Check it lines up; Floor settings can move it.`)
+    } catch (e) {
+      alertBox(`That drawing couldn’t be read. ${(e as Error)?.message ?? ''}`)
+    }
+  }
+  async function floorSettings() {
+    const i = P().active, l = lv()
+    const num = (v: number, step_ = 0.01) => { const x = document.createElement('input'); x.type = 'number'; x.step = String(step_); x.value = String(Math.round(v * 1000) / 1000); return x }
+    const name = document.createElement('input'); name.type = 'text'; name.value = l.name
+    const elev = num(l.elevation), wh = num(l.wallHeight), sl = num(l.slab ?? 0.15), mx = num(0, 0.05), my = num(0, 0.05)
+    const isGround = levelsByHeight(P())[0] === i
+    const grid = el('div', 'draw-grid')
+    const f = (label: string, e: HTMLElement, wide = false) => { const x = el('label', `fld${wide ? ' wide' : ''}`); x.append(el('span', '', label), e); return x }
+    grid.append(f('Name', name, true), f('Floor level (m above the ground floor)', elev), f('Wall height, floor to ceiling (m)', wh), f('Slab thickness under this floor (m)', sl), el('span'), f('Move this floor across (m, + is right)', mx), f('Move this floor down the sheet (m)', my))
+    if (isGround) elev.disabled = true
+    const buttons = [{ label: 'Cancel', value: 'cancel' }, ...(P().levels.length > 1 ? [{ label: 'Delete floor', value: 'delete' }] : []), { label: 'Save', value: 'ok', red: true }]
+    const res = await dialog(`${l.name} settings`, 'Change its name, level and heights, or move everything on it to line it up with the floor below.', [grid], buttons)
+    if (res === 'delete') {
+      const ok = await dialog(`Delete the ${l.name.toLowerCase()}?`, `Its ${l.walls.length} walls, names, stairs and dimensions go with it. Undo brings it back.`, [], [{ label: 'Keep it', value: 'no' }, { label: 'Delete', value: 'yes', red: true }])
+      if (ok !== 'yes') return
+      P().levels.splice(i, 1)
+      P().active = levelsByHeight(P())[0]
+      commit(`Delete ${l.name.toLowerCase()}`)
+      editor.setProject(P(), rooms, true)
+      return
+    }
+    if (res !== 'ok') return
+    l.name = name.value.trim() || l.name
+    if (!isGround && isFinite(parseFloat(elev.value))) l.elevation = parseFloat(elev.value)
+    const h = parseFloat(wh.value), t = parseFloat(sl.value), dx = parseFloat(mx.value) || 0, dy = parseFloat(my.value) || 0
+    if (h > 1.8 && h < 12) l.wallHeight = h
+    if (t >= 0 && t < 1) l.slab = t
+    if (dx || dy) shiftLevel(l, dx, dy)
+    commit(`${l.name} settings`)
   }
   let liveT = 0
   editor.onHint = (t) => status(t)
@@ -778,6 +942,32 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       }
       const layers = el('p', 'buildup', cur.layers.map((l) => `${Math.round(l.t * 1000)} mm ${l.name.replace(/^\d+(\.\d+)? mm /, '').toLowerCase()}`).join(' · '))
       box.append(title('Selected wall'), field('Length (m)', numInput(len(w), 0.05, setLen)), field('Build-up', bu), layers, field('Thickness (m)', numInput(w.t, 0.01, (n) => { w.t = n; commit() })), presets, split, del('Delete wall', deleteSel))
+    } else if (s.kind === 'stair') {
+      const st = (lv().stairs ?? []).find((x) => x.id === s.id)
+      if (!st) return
+      const rise = storeyRise(P(), P().active)
+      const sh = stairShape(st, rise)
+      const up = levelAbove(P(), P().active)
+      const kind = document.createElement('select')
+      kind.append(new Option('Straight flight', 'straight'), new Option('U-turn with a landing', 'u'))
+      kind.value = st.kind
+      kind.onchange = () => { st.kind = kind.value as 'straight' | 'u'; commit('Stair type') }
+      const btn = (label: string, fn: () => void) => { const b = el('button', 'btn-line sm', label) as HTMLButtonElement; b.type = 'button'; b.onclick = fn; return b }
+      const row = el('div', 'presets')
+      row.append(
+        btn('Turn 90°', () => { st.dir += Math.PI / 2; commit('Turn stair') }),
+        btn('Reverse', () => {
+          // start from the other end, climbing the other way
+          const end = sh.path[sh.path.length - 1]
+          if (st.kind === 'straight') { st.x = end.x; st.y = end.y; st.dir += Math.PI }
+          else st.turn = (st.turn === -1 ? 1 : -1)
+          commit('Reverse stair')
+        }),
+      )
+      if (st.kind === 'u') row.append(btn(st.turn === -1 ? 'Return on the left' : 'Return on the right', () => { st.turn = st.turn === -1 ? 1 : -1; commit('Stair side') }))
+      box.append(title('Selected stair'),
+        el('p', 'buildup', `${sh.risers} risers of ${Math.round(sh.riser * 1000)} mm, goings of ${Math.round(sh.going * 1000)} mm, ${fmt(sh.length)} m long. ${up !== undefined ? `Climbs ${fmt(rise)} m to the ${P().levels[up].name.toLowerCase()}.` : 'There’s no floor above yet: add one with + Floor and the stair will reach it.'}`),
+        field('Type', kind), field('Width (m)', numInput(st.width, 0.05, (n) => { if (n >= 0.6 && n <= 3) { st.width = n; commit('Stair width') } })), row, del('Delete stair', deleteSel))
     } else if (s.kind === 'dim') {
       const dl = (lv().dims ?? []).find((x) => x.id === s.id)
       if (!dl) return
@@ -866,9 +1056,10 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     else if (s.kind === 'opening') { const w = l.walls.find((x) => x.id === s.wallId); if (w) w.openings = w.openings.filter((o) => o.id !== s.id) }
     else if (s.kind === 'label') l.labels = l.labels.filter((x) => x.id !== s.id)
     else if (s.kind === 'dim') l.dims = (l.dims ?? []).filter((x) => x.id !== s.id)
+    else if (s.kind === 'stair') l.stairs = (l.stairs ?? []).filter((x) => x.id !== s.id)
     else return
     editor.sel = null
-    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : s.kind === 'dim' ? 'Delete dimension' : 'Remove name')
+    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : s.kind === 'dim' ? 'Delete dimension' : s.kind === 'stair' ? 'Delete stair' : 'Remove name')
   }
 
   // scale picked on the plan
@@ -966,11 +1157,14 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       canUndo: () => ps.canUndo,
       canRedo: () => ps.canRedo,
       close: closeEnvStudio,
+      floors: () => levelsByHeight(P()).filter((i) => P().levels[i].walls.length).map((i) => ({ index: i, name: P().levels[i].name, elevation: P().levels[i].elevation })),
+      showFloor: (i) => { showUpTo = i; buildModel(false) },
     })
   }
   function closeEnvStudio() {
     if (!envOpen) return
     envOpen = false
+    if (viewer) viewer.placeHeight = null
     $('studio').classList.remove('env-mode')
     $('envStudio').hidden = true
     void import('./env/ui/mount').then((m) => m.unmountStudio())
@@ -981,12 +1175,22 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   function buildModel(frame: boolean) {
     if (!viewer) return
     const d = doorsOut.find((x) => x.openingId === P().entrance?.openingId)
-    viewer.build(P(), rooms, { ...opts, roof: P().roof.style, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null }, frame)
+    if (showUpTo !== undefined && !P().levels[showUpTo]) showUpTo = undefined
+    viewer.build(P(), rooms, { ...opts, roof: P().roof.style, entrance: d ? { wallId: d.wallId, openingId: d.openingId, out: d.out } : null, upTo: showUpTo }, frame)
+    // the floor picker in the 3D view: all floors, or up to one of them (to look inside)
+    const order = levelsByHeight(P()).filter((i) => P().levels[i].walls.length)
+    $('floorShowWrap').hidden = order.length < 2
+    const fs = $('floorShow') as HTMLSelectElement
+    fs.replaceChildren(new Option('All floors', 'all'), ...order.map((i, k) => new Option(k === 0 ? `${P().levels[i].name} only` : `Up to the ${P().levels[i].name.toLowerCase()}`, String(i))))
+    fs.value = showUpTo === undefined ? 'all' : String(showUpTo)
     viewer.setEnvironment(P().environment)
     ;($('tEnv') as HTMLInputElement).checked = !!P().environment?.settings.visible
-    const ops = lv().walls.flatMap((w) => w.openings)
+    // totals over every floor
+    const all = P().levels.map((l) => (l === lv() ? rooms : findRooms(planOfLevel(l, underlayOf(P(), l)))))
+    const ops = P().levels.flatMap((l) => l.walls.flatMap((w) => w.openings))
+    const nf = P().levels.filter((l) => l.walls.length).length
     $('projTitle').textContent = P().name
-    $('projStats').textContent = `${fmt(rooms.reduce((a, r) => a + r.area, 0), 0)} m² · ${rooms.length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
+    $('projStats').textContent = `${nf > 1 ? `${nf} floors · ` : ''}${fmt(all.flat().reduce((a, r) => a + r.area, 0), 0)} m² · ${all.flat().length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
   }
   /** keep the person informed if the browser drops the 3D context, and recover */
   let lostTimer = 0
@@ -1052,6 +1256,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       b.addEventListener('pointerdown', on)
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off)
     }
+    $('floorShow').onchange = (e) => { const v2 = (e.target as HTMLSelectElement).value; showUpTo = v2 === 'all' ? undefined : Number(v2); buildModel(false) }
     const toggles: [string, 'furniture' | 'labels' | 'underlay'][] = [['tFurn', 'furniture'], ['tLabels', 'labels'], ['tUnder', 'underlay']]
     for (const [id, key] of toggles) $(id).onchange = (e) => { opts[key] = (e.target as HTMLInputElement).checked; buildModel(false) }
     $('tTurn').onchange = (e) => { v.turntable = (e.target as HTMLInputElement).checked }

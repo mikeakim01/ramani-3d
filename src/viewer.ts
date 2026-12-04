@@ -6,13 +6,15 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import type { Handle } from './env/handles'
 import { assetById } from './env/catalog'
+import { footprintRings, levelBelow, levelsByHeight, SLAB, stairShape, storeyRise, underlayOf } from './build/levels'
+import { findRooms, planOfLevel } from './rooms'
 import { EnvScene } from './env/scene'
 import { Atmosphere } from './env/atmosphere'
 import { neighbourPlace, NEIGHBOUR_SIZE, type Environment, type Rect } from './env/model'
 import { disposeAssets } from './env/builders'
 import { disposePeople } from './env/people'
 import type { Room, RoomType } from './types'
-import { level, type Level, type Project } from './model'
+import { type Level, type Project } from './model'
 import { DEFAULTS, styleOf } from './types'
 import { inRoom, len, wallBounds } from './geometry'
 import { buildRoof, footprint, type RoofStyle } from './roof'
@@ -24,6 +26,8 @@ export interface BuildOptions {
   labels: boolean
   /** main entrance, with the outward normal in plan pixels */
   entrance?: { wallId: string; openingId: string; out: { x: number; y: number } } | null
+  /** show floors up to this level index (and the roof only when it's the top); all when undefined */
+  upTo?: number
 }
 
 interface Solid { cx: number; cz: number; hl: number; ht: number; c: number; s: number }
@@ -51,7 +55,7 @@ export class Viewer {
   private sun: THREE.DirectionalLight
   private ground: THREE.Mesh
   private labelsEl: HTMLDivElement
-  private labelData: { el: HTMLDivElement; p: THREE.Vector3 }[] = []
+  private labelData: { el: HTMLDivElement; p: THREE.Vector3; level: number }[] = []
   private solids: Solid[] = []
   private center = new THREE.Vector3()
   private span = 10
@@ -93,6 +97,8 @@ export class Viewer {
   onEnvPick?: (p: EnvPick | null) => void
   onEnvMove?: (p: EnvPick, m: EnvMove) => void
   onEnvPlace?: (pt: { x: number; y: number }) => void
+  /** Studio: furniture goes on the floor at this height (m), or on the ground (null) */
+  placeHeight: number | null = null
   /** pointer over the ground while a brush is active (to draw the brush ring) */
   onHover?: (pt: { x: number; y: number }) => void
   /** drag handles of the selected line or zone */
@@ -198,28 +204,41 @@ export class Viewer {
     this.camera.updateProjectionMatrix()
   }
 
-  /** Rebuild the model. Keeps the camera unless `frame` is set. */
+  /** Rebuild the model: every floor at its level. Keeps the camera unless `frame` is set. */
   build(p: Project, rooms: Room[], o: BuildOptions, frame = false) {
     disposeGroup(this.model)
     this.model.clear()
     this.labelsEl.textContent = ''
     this.labelData = []
     this.solids = []
-    const lv = level(p)
-    if (!lv.walls.length) return
+    this.levelSolids = new Map()
+    this.stepsWorld = []
+    this.levelY = new Map()
+    const order = levelsByHeight(p).filter((i) => p.levels[i].walls.length)
+    if (!order.length) return
+    const ground = order[0], top = order[order.length - 1]
     // the plan is in metres: s converts plan units to scene metres
     const s = 1
-    const { x0, y0, x1, y1 } = wallBounds(lv.walls) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }
+    const { x0, y0, x1, y1 } = wallBounds(order.flatMap((i) => p.levels[i].walls)) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
     this.origin.set(-cx, 0, -cy)
     this.env.root.position.copy(this.origin)
-    this.buildingRect = { x0, y0, x1, y1 }
+    // the ground floor's box keeps the garden level with it (the Environment Studio)
+    this.buildingRect = wallBounds(p.levels[ground].walls) ?? { x0, y0, x1, y1 }
     const X = (px: number) => (px - cx) * s
     const Z = (py: number) => (py - cy) * s
-    const H = lv.wallHeight
     const sizeX = (x1 - x0) * s, sizeZ = (y1 - y0) * s
     this.span = Math.max(sizeX, sizeZ, 4)
+    let entranceLabel: THREE.Vector3 | null = null
+    this.spawnYaw = null
+    this.front.set(0.45, 0, 1).normalize()
+    const show = (li: number) => o.upTo === undefined || p.levels[li].elevation <= p.levels[o.upTo].elevation + 0.01
 
+    const buildLevel = (li: number, lvRooms: Room[], target: THREE.Group) => {
+    const lv = p.levels[li]
+    const H = lv.wallHeight
+    const solids: Solid[] = []
+    this.levelSolids.set(li, solids)
     const wallG: THREE.BufferGeometry[] = []
     const capG: THREE.BufferGeometry[] = []
     const frameG: THREE.BufferGeometry[] = []
@@ -230,129 +249,125 @@ export class Viewer {
     const canopyG: THREE.BufferGeometry[] = []
     const glowG: THREE.BufferGeometry[] = []
     const matG: THREE.BufferGeometry[] = []
-    let entranceLabel: THREE.Vector3 | null = null
-    this.spawnYaw = null
-    this.front.set(0.45, 0, 1).normalize()
-
-    for (const w of lv.walls) {
-      const L = len(w) * s
-      if (L < 0.05) continue
-      const t = Math.max(0.08, w.t * s)
-      const ax = X(w.a.x), az = Z(w.a.y)
-      const th = Math.atan2(Z(w.b.y) - az, X(w.b.x) - ax)
-      const c = Math.cos(th), sn = Math.sin(th)
-      const at = (u: number, v = 0) => ({ x: ax + c * u - sn * v, z: az + sn * u + c * v })
-      const piece = (u0: number, u1: number, yA: number, yB: number, block: boolean) => {
-        if (u1 - u0 < 0.01 || yB - yA < 0.01) return
-        const m = at((u0 + u1) / 2)
-        wallG.push(box(u1 - u0, yB - yA, t, m.x, (yA + yB) / 2, m.z, -th))
-        if (yB >= H - 0.001) capG.push(box(u1 - u0, 0.012, t + 0.004, m.x, H + 0.006, m.z, -th))
-        if (block) this.solids.push({ cx: m.x, cz: m.z, hl: (u1 - u0) / 2, ht: t / 2, c, s: sn })
-      }
-      const ops = [...w.openings].map((op) => ({ ...op, u0: Math.max(0, op.at * s - (op.w * s) / 2), u1: Math.min(L, op.at * s + (op.w * s) / 2) })).sort((a, b) => a.u0 - b.u0)
-      let u = 0
-      // a leaf hinged at `hu` (wall-local), `wL` wide, opening toward `dir` (+1/-1 along the wall) and swung to `side`
-      const leaf = (hu: number, wL: number, dir: 1 | -1, side: 1 | -1, deg: number, head: number, out: THREE.BufferGeometry[], thick = 0.04) => {
-        const hinge = at(hu, side * (t / 2 - 0.02))
-        const g = new THREE.BoxGeometry(wL, head - 0.02, thick)
-        g.translate((dir * wL) / 2, (head - 0.02) / 2, 0)
-        g.applyMatrix4(new THREE.Matrix4().makeRotationY(-(th + dir * side * (deg * Math.PI) / 180)))
-        g.translate(hinge.x, 0.01, hinge.z)
-        out.push(g)
-      }
-      for (const op of ops) {
-        piece(u, op.u0, 0, H, true)
-        const style = styleOf(op, s)
-        const head = Math.min(H - 0.05, op.head ?? DEFAULTS.head)
-        piece(op.u0, op.u1, head, H, false)
-        const wdt = op.u1 - op.u0
-        const m = at((op.u0 + op.u1) / 2)
-        if (op.kind === 'window') {
-          const sill = Math.max(0, Math.min(head - 0.3, op.sill ?? DEFAULTS.sill))
-          piece(op.u0, op.u1, 0, sill, true)
-          const hh = head - sill
-          // frame: sill board, head, jambs
-          frameG.push(box(wdt, 0.05, t + 0.04, m.x, sill + 0.025, m.z, -th))
-          frameG.push(box(wdt, 0.04, t * 0.6, m.x, head - 0.02, m.z, -th))
-          for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, hh, t * 0.6, q.x, (sill + head) / 2, q.z, -th)) }
-          if (style === 'louvre') {
-            // glass blades, tilted open, every 10 cm
-            const n = Math.max(3, Math.floor((hh - 0.08) / 0.1))
-            for (let i = 0; i < n; i++) {
-              const y = sill + 0.06 + (i + 0.5) * ((hh - 0.12) / n)
-              const g = new THREE.BoxGeometry(wdt - 0.1, 0.095, 0.006)
-              g.applyMatrix4(new THREE.Matrix4().makeRotationX(0.5))
-              g.applyMatrix4(new THREE.Matrix4().makeRotationY(-th))
-              g.translate(m.x, y, m.z)
-              glassG.push(g)
-            }
-            for (const e of [op.u0 + 0.06, op.u1 - 0.06]) { const q = at(e); frameG.push(box(0.025, hh - 0.08, 0.06, q.x, (sill + head) / 2, q.z, -th)) }
-          } else if (style === 'sliding') {
-            // two panes on separate tracks, one slid partly open
-            const pw = wdt / 2 + 0.03
-            for (const [k, dv, du] of [[0, -0.025, -wdt / 4], [1, 0.025, wdt / 4 - wdt * 0.18]] as const) {
-              const q = at((op.u0 + op.u1) / 2 + du, dv)
-              glassG.push(box(pw - 0.06, hh - 0.08, 0.015, q.x, (sill + head) / 2, q.z, -th))
-              for (const e of [-pw / 2, pw / 2]) { const r = at((op.u0 + op.u1) / 2 + du + e, dv); frameG.push(box(0.035, hh - 0.06, 0.03, r.x, (sill + head) / 2, r.z, -th)) }
-              void k
-            }
-          } else {
-            glassG.push(box(wdt - 0.06, hh - 0.06, 0.02, m.x, (sill + head) / 2, m.z, -th))
-            if (style === 'casement') {
-              const panes = Math.max(1, Math.round(wdt / 0.6))
-              for (let i = 1; i < panes; i++) { const q = at(op.u0 + (wdt * i) / panes); frameG.push(box(0.035, hh, 0.05, q.x, (sill + head) / 2, q.z, -th)) }
-              if (hh > 1.1) frameG.push(box(wdt, 0.035, 0.05, m.x, head - 0.35, m.z, -th))
-            }
-          }
-        } else if (o.entrance?.openingId === op.id) {
-          // main entrance: dark leaf (or leaves), landing, canopy with a red light line
-          const outSign = o.entrance.out.x * -sn + o.entrance.out.y * c >= 0 ? 1 : -1
-          const inSide = (-outSign) as 1 | -1
-          if (style === 'double') { leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, inSide, 70, head, mainDoorG, 0.05); leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, inSide, 70, head, mainDoorG, 0.05) }
-          else if (style === 'sliding') { const q = at((op.u0 + op.u1) / 2 + wdt * 0.45, inSide * (t / 2 + 0.03)); mainDoorG.push(box(wdt, head - 0.02, 0.04, q.x, head / 2, q.z, -th)) }
-          else if (style !== 'opening') { const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025; leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, inSide, 70, head, mainDoorG, 0.05) }
-          for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.05, head, t + 0.03, q.x, head / 2, q.z, -th)) }
-          const land = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.65))
-          entryG.push(box(wdt + 0.8, 0.12, 1.3, land.x, 0.06, land.z, -th))
-          const can = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.6))
-          canopyG.push(box(wdt + 1.0, 0.09, 1.2, can.x, head + 0.38, can.z, -th))
-          const edge = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 1.19))
-          glowG.push(box(wdt + 1.0, 0.025, 0.025, edge.x, head + 0.33, edge.z, -th))
-          const mat = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.45))
-          matG.push(box(Math.min(1.2, wdt), 0.015, 0.6, mat.x, 0.127, mat.z, -th))
-          const spot = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 2.6))
-          this.spawn.set(spot.x, EYE, spot.z)
-          this.spawnYaw = Math.atan2(-(m.x - spot.x), -(m.z - spot.z))
-          this.front.set(spot.x - m.x, 0, spot.z - m.z).normalize()
-          const lab = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 1.6))
-          entranceLabel = new THREE.Vector3(lab.x, 0.9, lab.z)
-        } else {
-          const side = (op.side ?? 1) as 1 | -1
-          if (style === 'single') {
-            const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025
-            leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, side, 75, head, doorG)
-          } else if (style === 'double') {
-            leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, side, 75, head, doorG)
-            leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, side, 75, head, doorG)
-          } else if (style === 'sliding') {
-            // leaf on the wall face, slid most of the way open
-            const q = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.6, side * (t / 2 + 0.03))
-            doorG.push(box(wdt, head - 0.02, 0.035, q.x, head / 2, q.z, -th))
-            const r = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.3, side * (t / 2 + 0.03))
-            frameG.push(box(wdt * 2, 0.04, 0.05, r.x, head + 0.02, r.z, -th))
-          }
-          if (style !== 'opening') for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, head, t + 0.02, q.x, head / 2, q.z, -th)) }
+      for (const w of lv.walls) {
+        const L = len(w) * s
+        if (L < 0.05) continue
+        const t = Math.max(0.08, w.t * s)
+        const ax = X(w.a.x), az = Z(w.a.y)
+        const th = Math.atan2(Z(w.b.y) - az, X(w.b.x) - ax)
+        const c = Math.cos(th), sn = Math.sin(th)
+        const at = (u: number, v = 0) => ({ x: ax + c * u - sn * v, z: az + sn * u + c * v })
+        const piece = (u0: number, u1: number, yA: number, yB: number, block: boolean) => {
+          if (u1 - u0 < 0.01 || yB - yA < 0.01) return
+          const m = at((u0 + u1) / 2)
+          wallG.push(box(u1 - u0, yB - yA, t, m.x, (yA + yB) / 2, m.z, -th))
+          if (yB >= H - 0.001) capG.push(box(u1 - u0, 0.012, t + 0.004, m.x, H + 0.006, m.z, -th))
+          if (block) solids.push({ cx: m.x, cz: m.z, hl: (u1 - u0) / 2, ht: t / 2, c, s: sn })
         }
-        u = op.u1
+        const ops = [...w.openings].map((op) => ({ ...op, u0: Math.max(0, op.at * s - (op.w * s) / 2), u1: Math.min(L, op.at * s + (op.w * s) / 2) })).sort((a, b) => a.u0 - b.u0)
+        let u = 0
+        // a leaf hinged at `hu` (wall-local), `wL` wide, opening toward `dir` (+1/-1 along the wall) and swung to `side`
+        const leaf = (hu: number, wL: number, dir: 1 | -1, side: 1 | -1, deg: number, head: number, out: THREE.BufferGeometry[], thick = 0.04) => {
+          const hinge = at(hu, side * (t / 2 - 0.02))
+          const g = new THREE.BoxGeometry(wL, head - 0.02, thick)
+          g.translate((dir * wL) / 2, (head - 0.02) / 2, 0)
+          g.applyMatrix4(new THREE.Matrix4().makeRotationY(-(th + dir * side * (deg * Math.PI) / 180)))
+          g.translate(hinge.x, 0.01, hinge.z)
+          out.push(g)
+        }
+        for (const op of ops) {
+          piece(u, op.u0, 0, H, true)
+          const style = styleOf(op, s)
+          const head = Math.min(H - 0.05, op.head ?? DEFAULTS.head)
+          piece(op.u0, op.u1, head, H, false)
+          const wdt = op.u1 - op.u0
+          const m = at((op.u0 + op.u1) / 2)
+          if (op.kind === 'window') {
+            const sill = Math.max(0, Math.min(head - 0.3, op.sill ?? DEFAULTS.sill))
+            piece(op.u0, op.u1, 0, sill, true)
+            const hh = head - sill
+            // frame: sill board, head, jambs
+            frameG.push(box(wdt, 0.05, t + 0.04, m.x, sill + 0.025, m.z, -th))
+            frameG.push(box(wdt, 0.04, t * 0.6, m.x, head - 0.02, m.z, -th))
+            for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, hh, t * 0.6, q.x, (sill + head) / 2, q.z, -th)) }
+            if (style === 'louvre') {
+              // glass blades, tilted open, every 10 cm
+              const n = Math.max(3, Math.floor((hh - 0.08) / 0.1))
+              for (let i = 0; i < n; i++) {
+                const y = sill + 0.06 + (i + 0.5) * ((hh - 0.12) / n)
+                const g = new THREE.BoxGeometry(wdt - 0.1, 0.095, 0.006)
+                g.applyMatrix4(new THREE.Matrix4().makeRotationX(0.5))
+                g.applyMatrix4(new THREE.Matrix4().makeRotationY(-th))
+                g.translate(m.x, y, m.z)
+                glassG.push(g)
+              }
+              for (const e of [op.u0 + 0.06, op.u1 - 0.06]) { const q = at(e); frameG.push(box(0.025, hh - 0.08, 0.06, q.x, (sill + head) / 2, q.z, -th)) }
+            } else if (style === 'sliding') {
+              // two panes on separate tracks, one slid partly open
+              const pw = wdt / 2 + 0.03
+              for (const [k, dv, du] of [[0, -0.025, -wdt / 4], [1, 0.025, wdt / 4 - wdt * 0.18]] as const) {
+                const q = at((op.u0 + op.u1) / 2 + du, dv)
+                glassG.push(box(pw - 0.06, hh - 0.08, 0.015, q.x, (sill + head) / 2, q.z, -th))
+                for (const e of [-pw / 2, pw / 2]) { const r = at((op.u0 + op.u1) / 2 + du + e, dv); frameG.push(box(0.035, hh - 0.06, 0.03, r.x, (sill + head) / 2, r.z, -th)) }
+                void k
+              }
+            } else {
+              glassG.push(box(wdt - 0.06, hh - 0.06, 0.02, m.x, (sill + head) / 2, m.z, -th))
+              if (style === 'casement') {
+                const panes = Math.max(1, Math.round(wdt / 0.6))
+                for (let i = 1; i < panes; i++) { const q = at(op.u0 + (wdt * i) / panes); frameG.push(box(0.035, hh, 0.05, q.x, (sill + head) / 2, q.z, -th)) }
+                if (hh > 1.1) frameG.push(box(wdt, 0.035, 0.05, m.x, head - 0.35, m.z, -th))
+              }
+            }
+          } else if (o.entrance?.openingId === op.id) {
+            // main entrance: dark leaf (or leaves), landing, canopy with a red light line
+            const outSign = o.entrance.out.x * -sn + o.entrance.out.y * c >= 0 ? 1 : -1
+            const inSide = (-outSign) as 1 | -1
+            if (style === 'double') { leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, inSide, 70, head, mainDoorG, 0.05); leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, inSide, 70, head, mainDoorG, 0.05) }
+            else if (style === 'sliding') { const q = at((op.u0 + op.u1) / 2 + wdt * 0.45, inSide * (t / 2 + 0.03)); mainDoorG.push(box(wdt, head - 0.02, 0.04, q.x, head / 2, q.z, -th)) }
+            else if (style !== 'opening') { const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025; leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, inSide, 70, head, mainDoorG, 0.05) }
+            for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.05, head, t + 0.03, q.x, head / 2, q.z, -th)) }
+            const land = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.65))
+            entryG.push(box(wdt + 0.8, 0.12, 1.3, land.x, 0.06, land.z, -th))
+            const can = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.6))
+            canopyG.push(box(wdt + 1.0, 0.09, 1.2, can.x, head + 0.38, can.z, -th))
+            const edge = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 1.19))
+            glowG.push(box(wdt + 1.0, 0.025, 0.025, edge.x, head + 0.33, edge.z, -th))
+            const mat = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 0.45))
+            matG.push(box(Math.min(1.2, wdt), 0.015, 0.6, mat.x, 0.127, mat.z, -th))
+            const spot = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 2.6))
+            this.spawn.set(spot.x, EYE, spot.z)
+            this.spawnYaw = Math.atan2(-(m.x - spot.x), -(m.z - spot.z))
+            this.front.set(spot.x - m.x, 0, spot.z - m.z).normalize()
+            const lab = at((op.u0 + op.u1) / 2, outSign * (t / 2 + 1.6))
+            this.entranceLabelAt = new THREE.Vector3(lab.x, 0.9, lab.z)
+          } else {
+            const side = (op.side ?? 1) as 1 | -1
+            if (style === 'single') {
+              const hu = op.hinge === 'b' ? op.u1 - 0.025 : op.u0 + 0.025
+              leaf(hu, wdt - 0.05, op.hinge === 'b' ? -1 : 1, side, 75, head, doorG)
+            } else if (style === 'double') {
+              leaf(op.u0 + 0.025, wdt / 2 - 0.03, 1, side, 75, head, doorG)
+              leaf(op.u1 - 0.025, wdt / 2 - 0.03, -1, side, 75, head, doorG)
+            } else if (style === 'sliding') {
+              // leaf on the wall face, slid most of the way open
+              const q = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.6, side * (t / 2 + 0.03))
+              doorG.push(box(wdt, head - 0.02, 0.035, q.x, head / 2, q.z, -th))
+              const r = at((op.u0 + op.u1) / 2 + (op.hinge === 'b' ? -1 : 1) * wdt * 0.3, side * (t / 2 + 0.03))
+              frameG.push(box(wdt * 2, 0.04, 0.05, r.x, head + 0.02, r.z, -th))
+            }
+            if (style !== 'opening') for (const e of [op.u0 + 0.02, op.u1 - 0.02]) { const q = at(e); frameG.push(box(0.04, head, t + 0.02, q.x, head / 2, q.z, -th)) }
+          }
+          u = op.u1
+        }
+        piece(u, L, 0, H, true)
       }
-      piece(u, L, 0, H, true)
-    }
     const add = (gs: THREE.BufferGeometry[], m: THREE.Material, cast = true) => {
       if (!gs.length) return
       const mesh = new THREE.Mesh(mergeGeometries(gs), m)
       mesh.castShadow = cast
       mesh.receiveShadow = true
-      this.model.add(mesh)
+      target.add(mesh)
       gs.forEach((g) => g.dispose())
     }
     add(wallG, this.mats.wall)
@@ -366,15 +381,9 @@ export class Viewer {
     add(glowG, this.mats.glow, false)
     add(matG, this.mats.dark, false)
 
-    // slab under everything
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(sizeX + 1.6, 0.15, sizeZ + 1.6), this.mats.slab)
-    slab.position.set(0, -0.075, 0)
-    slab.receiveShadow = true
-    this.model.add(slab)
-
     // floors per room type, world-space UVs so patterns line up across tiles
     const byType = new Map<RoomType, THREE.BufferGeometry[]>()
-    for (const r of rooms) {
+    for (const r of lvRooms) {
       for (const q of r.rects) {
         const g = box(q.w * s, 0.03, q.h * s, X(q.x + q.w / 2), 0.015, Z(q.y + q.h / 2), 0)
         worldUV(g, floorTile(r.type))
@@ -384,38 +393,36 @@ export class Viewer {
     }
     for (const [type, gs] of byType) add(gs, this.mats.floor(type), false)
 
-    // plan underlay on the slab, so the drawing and the model can be compared
-    const ul = p.underlay
-    if (o.underlay && ul.image) {
-      if (this.underlaySrc !== ul.image) {
-        this.underlayTex?.dispose()
-        this.underlayTex = new THREE.TextureLoader().load(ul.image)
-        this.underlayTex.colorSpace = THREE.SRGBColorSpace
-        this.underlayTex.anisotropy = 8
-        this.underlaySrc = ul.image
+    // stairs up from this floor: solid concrete steps, and walkable
+    const rise = storeyRise(p, li)
+    const stepG: THREE.BufferGeometry[] = []
+    for (const st of lv.stairs ?? []) {
+      const sh = stairShape(st, rise)
+      for (const q of sh.steps) {
+        const pts = q.corners.map((c) => new THREE.Vector2(X(c.x), -Z(c.y)))
+        const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: q.top, bevelEnabled: false })
+        g.rotateX(-Math.PI / 2)
+        stepG.push(g)
+        this.stepsWorld.push({ level: li, poly: q.corners.map((c) => ({ x: X(c.x), z: Z(c.y) })), y: lv.elevation + q.top })
       }
-      const um = new THREE.MeshBasicMaterial({ map: this.underlayTex, transparent: true, opacity: 0.55, depthWrite: false })
-      const uw = ul.w * ul.mPerPx, uh = ul.h * ul.mPerPx
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(uw, uh), um)
-      plane.rotation.x = -Math.PI / 2
-      plane.position.set(X(uw / 2), 0.004, Z(uh / 2))
-      plane.renderOrder = -1
-      this.model.add(plane)
     }
-
-    if (o.roof !== 'none') {
-      const rects = footprint(lv, rooms, X, Z)
-      this.model.add(buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall }))
-    }
+    add(stepG, this.mats.slab)
 
     if (o.furniture) {
       const blockers = blockersOf(lv, X, Z, s)
-      for (const z of furnitureZones(lv, rooms)) furnish(this.model, z, X, Z, s, this.mats, blockers)
-      this.syncAutoFurniture()
+      // keep furniture off the stairs going up, and out of the hole of a stair coming up
+      const bi = levelBelow(p, li)
+      const stairs = [...(lv.stairs ?? []).map((st) => stairShape(st, rise)), ...(bi === undefined ? [] : (p.levels[bi].stairs ?? []).map((st) => stairShape(st, storeyRise(p, bi))))]
+      for (const sh of stairs) for (const q of sh.steps) {
+        const c = q.corners.reduce((a, b) => ({ x: a.x + b.x / 4, y: a.y + b.y / 4 }), { x: 0, y: 0 })
+        const r = Math.max(...q.corners.map((k) => Math.hypot(k.x - c.x, k.y - c.y))) * s
+        blockers.push({ x: X(c.x), z: Z(c.y), r: r + 0.15, tallOnly: false })
+      }
+      for (const z of furnitureZones(lv, lvRooms)) furnish(target, z, X, Z, s, this.mats, blockers, lv.elevation)
     }
 
-    // with a roof on, room names would float over it: keep only the entrance marker
-    for (const r of o.roof === 'none' ? rooms : []) {
+    // with a roof on, room names would float over it
+    for (const r of o.roof === 'none' || li !== top ? lvRooms : []) {
       const d = document.createElement('div')
       d.className = 'v-label'
       const b = document.createElement('b')
@@ -424,25 +431,106 @@ export class Viewer {
       sm.textContent = `${r.area.toFixed(1)} m²`
       d.append(b, sm)
       this.labelsEl.appendChild(d)
-      this.labelData.push({ el: d, p: new THREE.Vector3(X(r.centroid.x), 1.4, Z(r.centroid.y)) })
+      this.labelData.push({ el: d, p: new THREE.Vector3(X(r.centroid.x), lv.elevation + 1.4, Z(r.centroid.y)), level: li })
     }
+    return H
+    }
+
+    for (const li of order) {
+      const lv = p.levels[li]
+      const g = new THREE.Group()
+      g.name = lv.name || `Level ${li + 1}`
+      g.position.y = lv.elevation
+      g.userData.level = li
+      g.visible = show(li)
+      this.model.add(g)
+      this.levelY.set(li, lv.elevation)
+      const lvRooms = li === p.active ? rooms : findRooms(planOfLevel(lv, underlayOf(p, lv)))
+      const H = buildLevel(li, lvRooms, g)
+      if (li === ground) {
+        // the ground slab under everything
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(sizeX + 1.6, 0.15, sizeZ + 1.6), this.mats.slab)
+        slab.position.set(0, -0.075, 0)
+        slab.receiveShadow = true
+        g.add(slab)
+        // plan underlay on the slab, so the drawing and the model can be compared
+        const ul = p.underlay
+        if (o.underlay && ul.image) {
+          if (this.underlaySrc !== ul.image) {
+            this.underlayTex?.dispose()
+            this.underlayTex = new THREE.TextureLoader().load(ul.image)
+            this.underlayTex.colorSpace = THREE.SRGBColorSpace
+            this.underlayTex.anisotropy = 8
+            this.underlaySrc = ul.image
+          }
+          const um = new THREE.MeshBasicMaterial({ map: this.underlayTex, transparent: true, opacity: 0.55, depthWrite: false })
+          const uw = ul.w * ul.mPerPx, uh = ul.h * ul.mPerPx
+          const plane = new THREE.Mesh(new THREE.PlaneGeometry(uw, uh), um)
+          plane.rotation.x = -Math.PI / 2
+          plane.position.set(X(uw / 2 + (ul.ox ?? 0)), 0.004, Z(uh / 2 + (ul.oy ?? 0)))
+          plane.renderOrder = -1
+          g.add(plane)
+        }
+      } else {
+        // the floor slab of an upper level, under its own outline, with holes over the stairs that come up to it
+        const t = lv.slab ?? SLAB
+        const below = levelBelow(p, li)
+        const holes = below === undefined ? [] : (p.levels[below].stairs ?? []).map((st) => stairShape(st, storeyRise(p, below)).outline)
+        for (const ring of footprintRings(lv.walls)) {
+          const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(X(q.x), -Z(q.y))))
+          for (const h of holes) shape.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(X(q.x), -Z(q.y)))))
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false })
+          geo.rotateX(-Math.PI / 2)
+          geo.translate(0, -t, 0)
+          const m = new THREE.Mesh(geo, this.mats.slab)
+          m.castShadow = m.receiveShadow = true
+          g.add(m)
+        }
+      }
+      if (li === top && o.roof !== 'none') {
+        const rects = footprint(lv, lvRooms, X, Z)
+        const roof = buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall })
+        roof.visible = o.upTo === undefined || o.upTo === top
+        g.add(roof)
+      }
+      if (li === ground) entranceLabel = this.entranceLabelAt ?? entranceLabel
+    }
+    this.solids = this.levelSolids.get(ground) ?? []
+    this.walkLevel = ground
+    if (o.furniture) this.syncAutoFurniture()
+
     if (entranceLabel) {
       const d = document.createElement('div')
       d.className = 'v-label entrance'
       d.textContent = 'Main entrance'
       this.labelsEl.appendChild(d)
-      this.labelData.push({ el: d, p: entranceLabel })
+      this.labelData.push({ el: d, p: entranceLabel, level: ground })
     }
+    // room names of the top floor shown only: those below are hidden by its floor
+    const shown = order.filter((li) => show(li))
+    const topShown = shown[shown.length - 1]
+    const keep = (l: { el: HTMLDivElement; level: number }) => l.el.classList.contains('entrance') || l.level === topShown
+    for (const l of this.labelData) if (!keep(l)) l.el.remove()
+    this.labelData = this.labelData.filter(keep)
     this.labelsEl.hidden = !o.labels
 
     if (this.envData && this.envOn) this.applyEnv()
     else this.studioLight()
 
-    // walk spawn: middle of the biggest room
-    const big = rooms[0]
+    // walk spawn: middle of the biggest room on the ground floor
+    const gRooms = ground === p.active ? rooms : findRooms(planOfLevel(p.levels[ground], underlayOf(p, p.levels[ground])))
+    const big = gRooms[0]
     if (this.spawnYaw === null) this.spawn.set(big ? X(big.centroid.x) : 0, EYE, big ? Z(big.centroid.y) : sizeZ / 2 + 2)
     if (frame) this.frame()
   }
+
+  /** collision walls per level, the steps of every stair (world x/z, top y), each level's floor height */
+  private levelSolids = new Map<number, Solid[]>()
+  private stepsWorld: { level: number; poly: { x: number; z: number }[]; y: number }[] = []
+  private levelY = new Map<number, number>()
+  /** the level the walker is on */
+  private walkLevel = 0
+  private entranceLabelAt: THREE.Vector3 | null = null
 
   private buildingRect: Rect | null = null
 
@@ -505,12 +593,13 @@ export class Viewer {
    */
   private syncAutoFurniture() {
     const e = this.envData
+    // furniture stands on the floor whose level its lift is closest to
     const placed = e && e.settings.visible
-      ? e.objects.filter((o) => o.visible && o.category === 'furniture' && o.lift < 1).map((o) => ({ x: o.x + this.origin.x, z: o.y + this.origin.z }))
+      ? e.objects.filter((o) => o.visible && o.category === 'furniture').map((o) => ({ x: o.x + this.origin.x, z: o.y + this.origin.z, y: o.lift }))
       : []
     this.model.traverse((g) => {
-      const r = g.userData.furnZone as { x0: number; z0: number; x1: number; z1: number } | undefined
-      if (r) g.visible = !placed.some((p) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1)
+      const r = g.userData.furnZone as { x0: number; z0: number; x1: number; z1: number; y: number } | undefined
+      if (r) g.visible = !placed.some((p) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && Math.abs(p.y - r.y) < 1)
     })
   }
 
@@ -637,7 +726,7 @@ export class Viewer {
       down = null
       if (!click) return
       if (this.placing) {
-        const pt = this.planPointAt(e.clientX, e.clientY)
+        const pt = this.planPointAt(e.clientX, e.clientY, this.placeHeight)
         if (pt) this.onEnvPlace?.(pt)
         return
       }
@@ -653,8 +742,14 @@ export class Viewer {
   }
 
   /** the plan point under the pointer: on the terrain, else on the ground plane */
-  planPointAt(cx: number, cy: number): { x: number; y: number } | null {
+  /** the plan point under the pointer: on the terrain, or on a floor at `height` (m) */
+  planPointAt(cx: number, cy: number, height: number | null = null): { x: number; y: number } | null {
     this.ray.setFromCamera(this.ndc(cx, cy), this.camera)
+    if (height !== null) {
+      const p = new THREE.Vector3()
+      if (!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -height), p)) return null
+      return { x: p.x - this.origin.x, y: p.z - this.origin.z }
+    }
     const terrain = this.env.root.getObjectByName('terrain')
     if (terrain?.visible && this.env.root.visible) {
       const hit = this.ray.intersectObject(terrain, false)[0]
@@ -841,6 +936,11 @@ export class Viewer {
     this.mode = m
     this.controls.enabled = m === 'orbit'
     if (m === 'walk') {
+      // every walk starts on the ground floor
+      const g0 = levelsGround(this.levelY)
+      this.walkLevel = g0
+      this.solids = this.levelSolids.get(g0) ?? this.solids
+      this.footY = this.levelY.get(g0) ?? 0
       this.camera.position.copy(this.spawn)
       this.yaw = this.spawnYaw ?? this.openestYaw(this.spawn.x, this.spawn.z)
       this.pitch = -0.05
@@ -899,11 +999,20 @@ export class Viewer {
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw)
       const dx = (-sy * f + cy * st) * sp, dz = (-cy * f - sy * st) * sp
       const pos = this.camera.position
-      // slide along walls: try both axes, then each alone
+      // slide along walls: try both axes, then each alone (a step too high is a wall too)
       if (!this.hits(pos.x + dx, pos.z + dz)) { pos.x += dx; pos.z += dz }
       else if (!this.hits(pos.x + dx, pos.z)) pos.x += dx
       else if (!this.hits(pos.x, pos.z + dz)) pos.z += dz
-      pos.y = EYE + (this.envOn ? this.env.groundAt(pos.x - this.origin.x, pos.z - this.origin.z) : 0)
+      const foot = this.floorAt(pos.x, pos.z)
+      this.footY = foot
+      // reaching the top of a stair puts you on the floor above; going down, on the floor below
+      const lvY = this.levelY.get(this.walkLevel) ?? 0
+      for (const [li, y] of this.levelY) {
+        if (y > lvY + 0.01 && foot > y - 0.3 && y <= foot + 0.3) this.setWalkLevel(li)
+        else if (y < lvY - 0.01 && foot < lvY - 0.3 && foot >= y - 0.01) this.setWalkLevel(li)
+      }
+      const onGround = this.walkLevel === levelsGround(this.levelY)
+      pos.y = EYE + (this.onStep(pos.x, pos.z) !== null || !onGround ? foot : this.envOn ? this.env.groundAt(pos.x - this.origin.x, pos.z - this.origin.z) + foot : foot)
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     }
     if (this.envOn) {
@@ -928,8 +1037,32 @@ export class Viewer {
     return best
   }
 
+  /** height of the top of the step under (x, z), or null */
+  private onStep(x: number, z: number): number | null {
+    let best: number | null = null
+    for (const st of this.stepsWorld) if (inPoly(x, z, st.poly) && (best === null || st.y > best)) best = st.y
+    return best
+  }
+
+  /** the floor under the walker's feet: a step, else the level they're on */
+  private floorAt(x: number, z: number) {
+    const step = this.onStep(x, z)
+    return step ?? (this.levelY.get(this.walkLevel) ?? 0)
+  }
+
+  private footY = 0
+  private setWalkLevel(li: number) {
+    if (li === this.walkLevel) return
+    this.walkLevel = li
+    this.solids = this.levelSolids.get(li) ?? []
+  }
+
   private hits(x: number, z: number) {
-    for (const q of this.envOn ? [...this.solids, ...this.envSolids] : this.solids) {
+    // a step more than 45 cm above the feet blocks like a wall
+    const step = this.onStep(x, z)
+    if (step !== null && step - this.footY > 0.45) return true
+    const ground = this.walkLevel === levelsGround(this.levelY)
+    for (const q of this.envOn && ground ? [...this.solids, ...this.envSolids] : this.solids) {
       const dx = x - q.cx, dz = z - q.cz
       const u = dx * q.c + dz * q.s, v = -dx * q.s + dz * q.c
       if (Math.abs(u) < q.hl + R && Math.abs(v) < q.ht + R) {
@@ -1284,7 +1417,7 @@ function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
 }
 
 /** Lay out a zone, trying the four mirrorings; keep the one that blocks the fewest doors and windows. */
-function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[]) {
+function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[], elevation = 0) {
   const W = z.w * s, D = z.h * s
   const cx = X(z.x + z.w / 2), cz = Z(z.y + z.h / 2)
   const alongX = W >= D
@@ -1320,7 +1453,7 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
   const zone = new THREE.Group()
   zone.name = `furniture ${z.name}`
   const xa = X(z.x), xb = X(z.x + z.w), za = Z(z.y), zb = Z(z.y + z.h)
-  zone.userData.furnZone = { x0: Math.min(xa, xb), z0: Math.min(za, zb), x1: Math.max(xa, xb), z1: Math.max(za, zb) }
+  zone.userData.furnZone = { x0: Math.min(xa, xb), z0: Math.min(za, zb), x1: Math.max(xa, xb), z1: Math.max(za, zb), y: elevation }
   group.add(zone)
   for (const it of items) {
     if (hits(it, best.t)) continue
@@ -1341,3 +1474,21 @@ function disposeGroup(g: THREE.Group) {
     if (mat && (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) mat.dispose()
   })
 }
+
+/** point in polygon on the x/z plane */
+function inPoly(x: number, z: number, poly: { x: number; z: number }[]) {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j]
+    if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside
+  }
+  return inside
+}
+
+/** the lowest level among those built */
+function levelsGround(levelY: Map<number, number>) {
+  let best = 0, y = Infinity
+  for (const [li, v] of levelY) if (v < y) { y = v; best = li }
+  return best
+}
+

@@ -3,7 +3,24 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
-## Unreleased — IFC, dimensions and wall build-ups (4 December 2026)
+## Floors and stairs (4 December 2026)
+
+### Added
+- **More than one floor.** A floor bar above the editing panel (Walls, Doors & windows, Rooms steps) switches floors and adds one above the top floor, started from:
+  - the outside walls of the floor below, with their windows (doors become windows),
+  - all of its walls,
+  - its own drawing (PDF or image), read like the ground floor and lined up with the floor below by matching corners,
+  - nothing, to draw it.
+- **Floor settings**: name, level, wall height, slab thickness, moving everything on a floor to line it up, and deleting a floor. All undoable.
+- **Stair tool** (U): drag from the foot the way it climbs (quarter turns; Shift for 15°). Straight flights or U-turns with a half landing; risers at most 175 mm and goings of 275 mm, worked out from the storey height. The inspector gives risers, goings and length, and changes the type, width, turn side and direction. On the plan: treads, the walking line with its arrow and UP; the floor above shows it dashed with DN.
+- **3D**: every floor at its level on a slab of its thickness, with a hole where a stair comes up; concrete steps; the roof on the top floor. A *Show* picker in the 3D view hides upper floors to look inside. Automatic furniture keeps off stairs and stair holes.
+- **Walk mode** climbs the stairs step by step and carries on on the floor above (and back down).
+- **Furnishing upper floors**: a *Floor* picker in the Environment Studio hides the floors above and places furniture and people on the chosen floor at its level.
+- **Drawings**: stairs on the PDF sheets and in the DXF (layer A-FLOR-STRS) with their riser count; IFC stairs (IfcStair, straight or half-turn) built step by step, and slabs with voids for them; every floor's plan uses its own drawing.
+- The project bar counts rooms, area, doors and windows over all floors.
+- Tests: `levels.test.ts` (7), stair drawing and IFC tests in `drawing.test.ts`, and `tests/e2e/floors.py` (27: add floor, stair tool and inspector, undo, nudging, floor settings, the 3D floor picker, climbing the stair in walk mode, furnishing the first floor, drawings).
+
+## IFC, dimensions and wall build-ups (4 December 2026)
 
 ### Added
 - **IFC export for BIM** (the *IFC for BIM* button in Drawings): IFC4 with the site, building and a storey per floor at its level; walls as extruded solids carrying their build-up as a material layer set; openings cut into them and filled by doors (with their swing type) and windows (with sill and head); a floor slab under the outline; each named room as a space with its floor area. Opens in Revit, ArchiCAD, BlenderBIM, Solibri; checked with IfcOpenShell (no schema issues, all geometry builds).

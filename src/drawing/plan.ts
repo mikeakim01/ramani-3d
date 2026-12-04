@@ -17,9 +17,10 @@ import { endInset, len, solidPieces } from '../geometry'
 import { findRooms, planOfLevel } from '../rooms'
 import { styleOf, type Opening, type Pt, type Wall } from '../types'
 import type { Level, Underlay } from '../model'
+import { stairShape, type Stair } from '../build/levels'
 import { textWidth } from './pdf'
 
-export type Layer = 'wall' | 'door' | 'window' | 'room' | 'dim' | 'title'
+export type Layer = 'wall' | 'door' | 'window' | 'stair' | 'room' | 'dim' | 'title'
 export type Weight = 'fine' | 'thin' | 'medium' | 'thick'
 
 export interface DLine { a: Pt; b: Pt; layer: Layer; weight: Weight; dash?: boolean }
@@ -46,20 +47,23 @@ export interface PlanOptions {
   dims?: boolean
   rooms?: boolean
   areas?: boolean
+  /** stairs to draw: this floor's (UP) and those arriving from the floor below (DN, dashed) */
+  stairs?: { st: Stair; rise: number; down: boolean }[]
 }
 
 const mm = (paperMm: number, scale: number) => (paperMm * scale) / 1000
 const add = (p: Pt, u: Pt, s: number, n: Pt, v: number): Pt => ({ x: p.x + u.x * s + n.x * v, y: p.y + u.y * s + n.y * v })
 
 /** clean wall outlines: every solid piece of every wall, ends carried into the wall they meet, merged */
-export function wallOutlines(walls: Wall[]): Pt[][][] {
+export function wallOutlines(walls: Wall[], opts: { solid?: boolean } = {}): Pt[][][] {
   const polys: Polygon[] = []
   for (const w of walls) {
     const L = len(w)
     if (L < 1e-4 || w.t <= 0) continue
     const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L }, n = { x: -u.y, y: u.x }
     const eA = endInset(w, 'a', walls), eB = endInset(w, 'b', walls)
-    for (const [s0, s1] of solidPieces(w)) {
+    // solid: ignore doors and windows (the building's outline, for footprints and slabs)
+    for (const [s0, s1] of opts.solid ? [[0, L] as [number, number]] : solidPieces(w)) {
       const a = s0 <= 1e-6 ? -eA : s0, b = s1 >= L - 1e-6 ? L + eB : s1
       if (b - a < 1e-4) continue
       const h = w.t / 2
@@ -222,6 +226,8 @@ export function planDrawing(lv: Level, underlay: Underlay, opt: PlanOptions): Pl
   const d: PlanDrawing = { walls: wallOutlines(lv.walls), lines: [], arcs: [], texts: [], building: { x0: 0, y0: 0, x1: 0, y1: 0 }, extent: { x0: 0, y0: 0, x1: 0, y1: 0 } }
   for (const w of lv.walls) for (const o of w.openings) if (len(w) > 0) openingSymbol(w, o, d)
 
+  for (const s of opt.stairs ?? []) stairSymbol(d, s.st, s.rise, s.down, scale)
+
   // the building's box from the wall outlines
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   for (const poly of d.walls) for (const q of poly[0]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
@@ -259,3 +265,22 @@ export function arcPoints(a: DArc, n = 12): Pt[] {
   })
 }
 
+/**
+ * A stair on plan: its outline, a line at each riser, and the walking line from the
+ * foot with an arrowhead at the top, labelled UP (or DN, dashed, on the floor above).
+ */
+export function stairSymbol(d: PlanDrawing, st: Stair, rise: number, down: boolean, scale: number) {
+  const sh = stairShape(st, rise)
+  const ln = (a: Pt, b: Pt, weight: Weight = 'thin', dash = down) => d.lines.push({ a, b, layer: 'stair', weight, dash })
+  const o = sh.outline
+  for (let i = 0; i < o.length; i++) ln(o[i], o[(i + 1) % o.length], 'medium')
+  for (const q of sh.steps) ln(q.corners[1], q.corners[2])
+  const path = sh.path
+  for (let i = 1; i < path.length; i++) ln(path[i - 1], path[i], 'fine', false)
+  const end = path[path.length - 1], prev = path[path.length - 2]
+  const ang = Math.atan2(end.y - prev.y, end.x - prev.x), ah = mm(2.5, scale)
+  for (const s of [-0.45, 0.45]) ln({ x: end.x - ah * Math.cos(ang + s), y: end.y - ah * Math.sin(ang + s) }, end, 'fine', false)
+  const f = path[0]
+  d.texts.push({ p: { x: f.x, y: f.y - mm(1.5, scale) }, text: down ? 'DN' : 'UP', size: 2, align: 'center', layer: 'stair', bold: true })
+  if (!down) d.texts.push({ p: { x: f.x, y: f.y + mm(3.5, scale) }, text: `${sh.risers} R @ ${Math.round(sh.riser * 1000)}`, size: 1.6, align: 'center', layer: 'stair' })
+}

@@ -51,6 +51,10 @@ export function Studio({ api }: { api: StudioApi }) {
   const [point, setPoint] = useState(-1)
   const pointRef = useRef(point); pointRef.current = point
   useEffect(() => { setPoint(-1) }, [sel])
+  /** the floor furniture goes on (an index into the project's levels); undefined: the ground */
+  const [floor, setFloor] = useState<number | undefined>(undefined)
+  const floorRef = useRef(floor); floorRef.current = floor
+  const floors = api.floors()
   const [fps, setFps] = useState(0)
   const [lib, setLib] = useState<LibSheet>('peek')
   const autoTucked = useRef(false)
@@ -79,8 +83,10 @@ export function Studio({ api }: { api: StudioApi }) {
     const b = api.building()
     const c = b ? { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 } : { x: 0, y: 0 }
     const person = a.category === 'person'
+    // furniture and people go on the chosen floor; everything else stays on the ground
+    const up = floorHeight(asset) ?? 0
     const o: EnvObject = {
-      id: envId('o'), asset, category: a.category, name: `${a.name} ${n}`, x: at.x, y: at.y, lift: 0,
+      id: envId('o'), asset, category: a.category, name: `${a.name} ${n}`, x: at.x, y: at.y, lift: Math.max(0, Math.round(up * 1000) / 1000),
       // people face the house; furniture squares up to it (quarter turns, front towards it);
       // plants get a random turn so rows don't look stamped
       rot: person ? Math.atan2(c.x - at.x, c.y - at.y)
@@ -127,6 +133,7 @@ export function Studio({ api }: { api: StudioApi }) {
       }
     }
     return () => {
+      api.showFloor(undefined)
       v.envEdit = false
       v.placing = false
       v.brush = null
@@ -151,6 +158,14 @@ export function Studio({ api }: { api: StudioApi }) {
     ro.observe(t)
     return () => ro.disconnect()
   }, [])
+
+  /** furniture and people go on the chosen floor: the height (m) a click lands at, or null for the ground */
+  const floorHeight = (asset: string) => {
+    const c = assetById(asset)?.category
+    const fl = floorRef.current
+    return fl !== undefined && (c === 'furniture' || c === 'person') ? api.project().levels[fl]?.elevation ?? null : null
+  }
+  useEffect(() => { v.placeHeight = tool.kind === 'place' ? floorHeight(tool.asset) : null })
 
   // the tool decides what the pointer does in the view
   useEffect(() => {
@@ -386,7 +401,7 @@ export function Studio({ api }: { api: StudioApi }) {
       const id = e.dataTransfer?.getData('text/x-ramani-asset')
       if (!id) return
       e.preventDefault()
-      const pt = v.planPointAt(e.clientX, e.clientY)
+      const pt = v.planPointAt(e.clientX, e.clientY, floorHeight(id))
       if (pt) place(id, pt)
     }
     el.addEventListener('dragover', over)
@@ -438,6 +453,22 @@ export function Studio({ api }: { api: StudioApi }) {
           }}>Save as preset</button>
           {presetId.startsWith('custom:') && <button type="button" onClick={() => { deleteCustom(presetId.slice(7)); set('Forget saved layout', (e) => { e.settings.preset = null }) }}>Delete preset</button>}
         </div>
+        {floors.length > 1 && (
+          <div className="es-group">
+            <label className="es-sel">Floor
+              <select value={floor === undefined ? '' : String(floor)} aria-label="Floor to furnish" onChange={(e) => {
+                const i = e.target.value === '' ? undefined : Number(e.target.value)
+                setFloor(i)
+                // look inside: show the house up to that floor, without the roof
+                api.showFloor(i)
+                say(i === undefined ? 'Placing on the ground and the ground floor.' : `Furniture and people now go on the ${api.project().levels[i].name.toLowerCase()}; the floors above are hidden.`)
+              }}>
+                <option value="">Ground &amp; outside</option>
+                {floors.slice(1).map((f) => <option key={f.index} value={String(f.index)}>{f.name}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
         <div className="es-group">
           <Seg label="Time of day" value={env.settings.time} options={TIMES} onChange={(t) => set(`Time of day: ${t}`, (e) => { e.settings.time = t })} />
         </div>

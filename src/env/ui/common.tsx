@@ -27,6 +27,10 @@ export interface StudioApi {
   canUndo(): boolean
   canRedo(): boolean
   close(): void
+  /** the floors that have walls, lowest first */
+  floors(): { index: number; name: string; elevation: number }[]
+  /** show the building up to this floor (undefined: all of it, with the roof) */
+  showFloor(index: number | undefined): void
 }
 
 export function Thumb({ id, alt }: { id: string; alt: string }) {

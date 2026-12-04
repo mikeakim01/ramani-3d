@@ -66,7 +66,7 @@ with sync_playwright() as p:
     pg.click('#demo'); build_done(pg)
     check('Demo: build screen ≥ 20 s then 3D', time.time() - t0 >= 19.5 and pg.evaluate('!document.getElementById("studio").hidden'), f'{time.time()-t0:.1f} s')
     check('Demo: walls, doors, windows, rooms read', proj(pg, '[p.walls.length, p.walls.flatMap(w=>w.openings).length, rooms.length]')[0] >= 10, str(proj(pg, '[p.walls.length, p.walls.flatMap(w=>w.openings).length, rooms.length]')))
-    check('3D: model has meshes', pg.evaluate('window.ramani.viewer.model.children.length') > 5)
+    check('3D: model has meshes', pg.evaluate('(() => { let n = 0; window.ramani.viewer.model.traverse(o => { if (o.isMesh) n++ }); return n })()') > 5)
     # walk mode + collision
     pg.click('#walk'); pg.wait_for_timeout(600)
     walk_ok = pg.evaluate('window.ramani.viewer.mode') == 'walk'

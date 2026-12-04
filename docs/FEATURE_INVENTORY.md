@@ -319,7 +319,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 ### F57. Interior furniture
 - **Files:** `env/interior.ts` (38 pieces built in code, merged per material), `env/catalog.ts` (Interior tab, finishes, `walkable`), `env/builders.ts` (`partsOf` hook), `viewer.ts` (solids; `syncAutoFurniture` hides a room's automatic furniture when real furniture is placed in it).
 - **Status:** ✅ verified (`interior.test.ts` builds every piece in every finish and checks its size; `tests/e2e/furniture.py` 21/21).
-- **Limits:** placed on the ground floor (upper floors need a lift value); the automatic room furniture is still simple shapes.
+- **Limits:** the automatic room furniture is still simple shapes. Upper floors: choose the floor in the Studio (F60).
 
 ### F58. Drawings: PDF sheets and DXF
 - **Files:** `drawing/plan.ts` (wall outlines by polygon union, door and window symbols, room names and areas, dimension chains), `drawing/pdf.ts` (vector PDF writer, base-14 Helvetica, deflated streams), `drawing/sheet.ts` (paper, scale fitting, border, title block, north arrow, scale bar), `drawing/dxf.ts` (R12 ASCII, NCS layers, mm), `main.ts` (Drawings dialog; `project.sheet` remembers the title block). Depends on `polygon-clipping` (MIT), loaded only when drawing.
@@ -333,4 +333,8 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 
 ### F61. Wall build-ups
 - **Files:** `build/walltypes.ts`, `types.ts` (`Wall.kind`), `main.ts` (inspector). **Status:** ✅ verified (`tools.py`).
+
+### F60. Floors and stairs
+- **Files:** `build/levels.ts` (storey heights, stairs, adding and aligning floors, footprints), `editor.ts` (Stair tool U, per-floor drawings, UP/DN), `main.ts` (floor bar, Add floor and Floor settings dialogs, stair inspector, 3D Show picker), `viewer.ts` (floors at their levels, slabs with stair holes, steps, walk-mode climbing), `env/ui/Studio.tsx` (Floor picker), `drawing/plan.ts`, `dxf.ts`, `ifc.ts` (stairs).
+- **Status:** ✅ verified (`levels.test.ts`, `drawing.test.ts`, `tests/e2e/floors.py` 27/27; the two-floor IFC validated with IfcOpenShell).
 

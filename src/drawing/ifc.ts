@@ -14,6 +14,7 @@ import type { Project } from '../model'
 import { findRooms, planOfLevel } from '../rooms'
 import { DEFAULTS, len, styleOf, type Opening, type Wall } from '../types'
 import { thicknessOf, wallType } from '../build/walltypes'
+import { levelBelow, stairShape, storeyRise, underlayOf } from '../build/levels'
 import { wallOutlines } from './plan'
 
 const CH = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$'
@@ -89,12 +90,13 @@ export function projectIfc(p: Project, o: IfcOptions): string {
   const shape = (solid: string) => s.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${s.add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)}))`)
   const rect = (w: number, d: number, cx: number, cy: number) =>
     s.add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${s.add(`IFCAXIS2PLACEMENT2D(${pt(cx, cy)},$)`)},${num(w)},${num(d)})`)
-  const polyProfile = (ring: { x: number; y: number }[]) => {
+  const curve = (ring: { x: number; y: number }[]) => {
     const r = ring.length > 1 && ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y ? ring.slice(0, -1) : ring
     const pts = r.map((q) => pt(X(q.x), Y(q.y)))
     pts.push(pts[0])
-    return s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${s.add(`IFCPOLYLINE((${pts.join(',')}))`)})`)
+    return s.add(`IFCPOLYLINE((${pts.join(',')}))`)
   }
+  const polyProfile = (ring: { x: number; y: number }[]) => s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${curve(ring)})`)
 
   // materials: one layer set per build-up used
   const layerSets = new Map<string, string>()
@@ -103,7 +105,7 @@ export function projectIfc(p: Project, o: IfcOptions): string {
   const wallsBySet = new Map<string, { set: string; t: number; walls: string[] }>()
 
   const storeys: string[] = []
-  p.levels.forEach((lv) => {
+  p.levels.forEach((lv, li) => {
     const stPl = local(bldPl, 0, 0, lv.elevation)
     const storey = s.add(`IFCBUILDINGSTOREY(${g()},$,${str(lv.name || 'Level')},$,$,${stPl},$,$,.ELEMENT.,${num(lv.elevation)})`)
     storeys.push(storey)
@@ -130,15 +132,28 @@ export function projectIfc(p: Project, o: IfcOptions): string {
       wallsBySet.set(key, usage)
       for (const op of w.openings) elements.push(...opening(w, op, wall, wPl, H))
     }
-    // floor slab under the building's outline
-    const outline = wallOutlines(lv.walls).map((poly) => poly[0]).sort((a, b) => area(b) - area(a))[0]
+    // floor slab under the building's outline, open where a stair comes up from below
+    const outline = wallOutlines(lv.walls, { solid: true }).map((poly) => poly[0]).sort((a, b) => area(b) - area(a))[0]
     if (outline) {
       const t = lv.slab ?? 0.15
-      elements.push(s.add(`IFCSLAB(${g()},$,'Floor slab',$,$,${local(stPl)},${shape(extrude(polyProfile(outline), t, place3(0, 0, -t)))},$,.FLOOR.)`))
+      const bi = levelBelow(p, li)
+      const voids = bi === undefined ? [] : (p.levels[bi].stairs ?? []).map((st) => stairShape(st, storeyRise(p, bi)).outline)
+      const prof = voids.length
+        ? s.add(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${curve(outline)},(${voids.map(curve).join(',')}))`)
+        : polyProfile(outline)
+      elements.push(s.add(`IFCSLAB(${g()},$,'Floor slab',$,$,${local(stPl)},${shape(extrude(prof, t, place3(0, 0, -t)))},$,.FLOOR.)`))
+    }
+    // stairs: each step a block from the floor up to its tread
+    for (const st of lv.stairs ?? []) {
+      const sh = stairShape(st, storeyRise(p, li))
+      const solids = sh.steps.map((q) => extrude(polyProfile(q.corners), q.top))
+      const rep = s.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${s.add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solids.join(',')}))`)}))`)
+      const name = `${sh.risers} risers x ${Math.round(sh.riser * 1000)} mm, going ${Math.round(sh.going * 1000)} mm`
+      elements.push(s.add(`IFCSTAIR(${g()},$,'Stair',${str(name)},$,${local(stPl)},${rep},$,${st.kind === 'u' ? '.HALF_TURN_STAIR.' : '.STRAIGHT_RUN_STAIR.'})`))
     }
     s.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${g()},$,$,$,(${elements.join(',')}),${storey})`)
     // rooms as spaces
-    const rooms = findRooms(planOfLevel(lv, p.underlay)).filter((r) => r.labelId)
+    const rooms = findRooms(planOfLevel(lv, underlayOf(p, lv))).filter((r) => r.labelId)
     const spaces: string[] = []
     for (const r of rooms) {
       const polys: Polygon[] = r.rects.map((q) => [[[q.x, q.y], [q.x + q.w, q.y], [q.x + q.w, q.y + q.h], [q.x, q.y + q.h], [q.x, q.y]]])

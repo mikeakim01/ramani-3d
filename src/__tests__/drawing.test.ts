@@ -7,6 +7,7 @@ import { buildSheets, defaultSheetOptions, fitScale, sheetsPdf, PAPERS } from '.
 import { dxfBytes, planDxf } from '../drawing/dxf'
 import { textWidth } from '../drawing/pdf'
 import type { Wall } from '../types'
+import { addFloor, footprintRings, newStair, stairShape, stairsOnPlan, storeyRise } from '../build/levels'
 
 const demo = (): Project => readProject(JSON.parse(fs.readFileSync('tests/fixtures/demo-project-v2.ramani.json', 'utf8')))
 const wall = (id: string, ax: number, ay: number, bx: number, by: number, t = 0.2, openings: Wall['openings'] = []): Wall => ({ id, a: { x: ax, y: ay }, b: { x: bx, y: by }, t, openings })
@@ -146,5 +147,37 @@ describe('IFC for BIM', () => {
     const ids = new Set([...s.matchAll(/^#(\d+)=/gm)].map((m) => m[1]))
     for (const m of s.matchAll(/#(\d+)(?!=)/g)) expect(ids.has(m[1])).toBe(true)
     expect(ifcGuid()).toMatch(/^[0-9A-Za-z_$]{22}$/)
+  })
+})
+
+describe('stairs on the drawings', () => {
+  const twoFloors = () => {
+    const p = demo()
+    const i = addFloor(p, 'outside')
+    const b = p.levels[0].walls.length ? footprintRings(p.levels[0].walls)[0] : []
+    const cx = b.reduce((a, q) => a + q.x, 0) / b.length, cy = b.reduce((a, q) => a + q.y, 0) / b.length
+    p.levels[0].stairs = [newStair({ x: cx, y: cy }, -Math.PI / 2)]
+    return { p, up: i }
+  }
+  it('draws UP on the floor it starts from and DN, dashed, on the floor it reaches', () => {
+    const { p, up } = twoFloors()
+    const lo = planDrawing(p.levels[0], p.underlay, { scale: 100, stairs: stairsOnPlan(p, 0) })
+    const hi = planDrawing(p.levels[up], p.underlay, { scale: 100, stairs: stairsOnPlan(p, up) })
+    expect(lo.texts.some((t) => t.layer === 'stair' && t.text === 'UP')).toBe(true)
+    expect(hi.texts.some((t) => t.layer === 'stair' && t.text === 'DN')).toBe(true)
+    const sh = stairShape(p.levels[0].stairs![0], storeyRise(p, 0))
+    // a line per riser (less the top one, which is the outline)
+    expect(lo.lines.filter((l) => l.layer === 'stair' && l.weight === 'thin').length).toBe(sh.steps.length)
+    expect(hi.lines.filter((l) => l.layer === 'stair' && l.dash).length).toBeGreaterThan(sh.steps.length)
+    const dxf = new TextDecoder().decode(dxfBytes(planDxf(p, { scale: 100, levels: [], dims: true, rooms: true, areas: true })))
+    expect(dxf).toContain('A-FLOR-STRS')
+  })
+  it('puts the stair in the IFC, and a hole for it in the slab above', async () => {
+    const { projectIfc } = await import('../drawing/ifc')
+    const { p } = twoFloors()
+    const ifc = projectIfc(p, { project: 'Two floors', now: new Date('2026-12-04T10:00:00Z') })
+    expect(ifc).toMatch(/IFCSTAIR\([^)]*\.STRAIGHT_RUN_STAIR\.\)/)
+    expect(ifc).toContain('IFCARBITRARYPROFILEDEFWITHVOIDS')
+    expect((ifc.match(/IFCBUILDINGSTOREY\(/g) ?? []).length).toBe(2)
   })
 })

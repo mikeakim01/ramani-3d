@@ -9,6 +9,7 @@
  *   A-WALL       wall outlines (closed polylines, holes included)
  *   A-DOOR       door leaves and swings
  *   A-GLAZ       windows
+ *   A-FLOR-STRS  stairs: outline, risers, walking line, UP/DN
  *   A-AREA-IDEN  room names and areas
  *   A-ANNO-DIMS  dimension lines, ticks and figures (drawn, not associative)
  *   A-ANNO-TTLB  level titles and notes
@@ -18,11 +19,13 @@
  */
 import type { Project } from '../model'
 import { planDrawing, type Layer, type PlanDrawing } from './plan'
+import { stairsOnPlan, underlayOf } from '../build/levels'
 
 const LAYERS: { name: string; colour: number; of: Layer | 'title' }[] = [
   { name: 'A-WALL', colour: 7, of: 'wall' },
   { name: 'A-DOOR', colour: 4, of: 'door' },
   { name: 'A-GLAZ', colour: 5, of: 'window' },
+  { name: 'A-FLOR-STRS', colour: 6, of: 'stair' },
   { name: 'A-AREA-IDEN', colour: 3, of: 'room' },
   { name: 'A-ANNO-DIMS', colour: 1, of: 'dim' },
   { name: 'A-ANNO-TTLB', colour: 7, of: 'title' },
@@ -52,7 +55,7 @@ export function planDxf(p: Project, o: DxfOptions): string {
   let x = 0
   for (const i of idx) {
     const lv = p.levels[i]
-    const d = planDrawing(lv, p.underlay, { scale: o.scale, dims: o.dims, rooms: o.rooms, areas: o.areas })
+    const d = planDrawing(lv, underlayOf(p, lv), { scale: o.scale, dims: o.dims, rooms: o.rooms, areas: o.areas, stairs: stairsOnPlan(p, i) })
     drawings.push({ d, dx: x - d.extent.x0, title: (lv.name || `Level ${i + 1}`).toUpperCase() })
     x += d.extent.x1 - d.extent.x0 + 5
   }
