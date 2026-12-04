@@ -72,11 +72,16 @@ async function renderPdf(file: File, page: number) {
     const tc = await pg.getTextContent()
     for (const it of tc.items) {
       if (!('str' in it) || !it.str.trim()) continue
-      const [a, b, , , e, f] = it.transform as number[]
-      const fontH = Math.hypot(a, b) || 8
-      const [x0, y0] = vp.convertToViewportPoint(e, f)
-      const [x1, y1] = vp.convertToViewportPoint(e + (it.width || fontH * it.str.length * 0.55), f + fontH)
-      texts.push({ text: it.str.trim(), x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), conf: 100 })
+      const [a, b, c2, d, e, f] = it.transform as number[]
+      const fontH = Math.hypot(c2, d) || Math.hypot(a, b) || 8
+      const len = it.width || fontH * it.str.length * 0.55
+      // the run's direction and its "up", so turned text (a name written up a narrow passage) gets the right box
+      const ax = a / (Math.hypot(a, b) || 1), ay = b / (Math.hypot(a, b) || 1)
+      const ux = -ay, uy = ax
+      const corners = [[e, f], [e + ax * len, f + ay * len], [e + ux * fontH, f + uy * fontH], [e + ax * len + ux * fontH, f + ay * len + uy * fontH]]
+        .map(([x, y]) => vp.convertToViewportPoint(x, y))
+      const xs = corners.map((q) => q[0]), ys = corners.map((q) => q[1])
+      texts.push({ text: it.str.trim(), x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), conf: 100 })
     }
   } catch { /* no text layer */ }
   const pages = doc.numPages
@@ -134,7 +139,9 @@ function mergeRuns(t: TextBox[]): TextBox[] {
   const out: TextBox[] = []
   for (const it of items) {
     const h = it.y1 - it.y0
-    const prev = out.find((o) => Math.abs((o.y0 + o.y1) / 2 - (it.y0 + it.y1) / 2) < h * 0.4 && it.x0 - o.x1 < h * 1.2 && it.x0 >= o.x0)
+    // turned text (taller than wide) stays as it is
+    const flat = (b: TextBox) => b.x1 - b.x0 >= (b.y1 - b.y0) * 0.7 || b.text.length < 3
+    const prev = !flat(it) ? undefined : out.find((o) => flat(o) && Math.abs((o.y0 + o.y1) / 2 - (it.y0 + it.y1) / 2) < h * 0.4 && it.x0 - o.x1 < h * 1.2 && it.x0 >= o.x0)
     if (prev) {
       prev.text = `${prev.text}${it.x0 - prev.x1 > h * 0.15 ? ' ' : ''}${it.text}`
       prev.x1 = Math.max(prev.x1, it.x1)

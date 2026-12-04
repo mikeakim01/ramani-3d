@@ -55,15 +55,25 @@ RAMANI_EXTRA_PDF=/path/to/plan.pdf python tests/e2e/regression.py
 | 32 | Phone: no sideways scrolling | PASS |
 | 33 | Status page resolves | PASS |
 
-### Environment Studio suite (`tests/e2e/environment.py`): 39 of 39 pass (2 December 2026)
+### Environment Studio suite (`tests/e2e/environment.py`): 47 of 47 pass (3 December 2026)
 
-Runs the same way (`python tests/e2e/environment.py` against `vite preview`). It covers the brief's testing list: adding, moving, rotating, animating and grounding a person; grass; trees; planting zones; terrain; neighbours and the three-house limit; saving, restoring and autosaving; the visibility toggle; GLB export; many assets (145 added in 48 ms with software GL; moving one rebuilds only it, 5.5 ms); and that the building's data and 3D geometry are unchanged.
+Runs the same way (`python tests/e2e/environment.py` against `vite preview`). It covers the brief's testing list: adding, moving, rotating, animating and grounding a person; grass; trees; planting zones; terrain; neighbours and the three-house limit; saving, restoring and autosaving; the visibility toggle; GLB export; many assets (145 added in 48 ms with software GL; moving one rebuilds only it, 5.5 ms); and that the building's data and 3D geometry are unchanged. Since 3 December it also drags a planting zone's move and size handles, adds a bend to a path by dragging a yellow dot, removes a point with Delete, and checks the snap switch.
 
 ### Phone suite (`tests/e2e/phone.py`): 29 of 29 pass (2 December 2026)
 
 Touch devices at 390×844, 360×740 and 844×390, plus a desktop guard. Covers no sideways scrolling, Back/Next always on screen, the step sheet's drag states (full → half → small), every 3D-view control on screen, the walk pad, the Environment Studio's library sheet, tap-to-place and details sheet, and the landscape layouts. Real-device checks (iPhone Safari, Android Chrome) are still manual.
 
-**Manual reference run, same day:** the A-101 ground-floor CAD PDF (client drawing, not in the repo) gave 19 walls, 10 doors, 14 windows and 13 of 13 room names, with the scale read from the 14.00 m dimension. That's within 0.1% of the true scale.
+### Furniture suite (`tests/e2e/furniture.py`): 21 of 21 pass (4 December 2026)
+
+Storage racks: the Storage tab and its five rendered thumbnails; placing a rack (placed square), the real model replacing the loading box at its true size (1.70 × 1.80 × 0.73 m) on the ground; a finish; the quarter-turn button; a rack inside the house on the floor, with that room's automatic furniture stepping aside; its footprint as a walk-mode solid. Interior: the tab with all 38 pieces and thumbnails, placing a sofa and moving it indoors, a leather finish, a sofa blocking walking while a rug doesn't. Then save, reopen and GLB export.
+
+### Plan-tools suite (`tests/e2e/tools.py`): 19 of 19 pass (3 December 2026)
+
+Typed wall lengths (3.5 + Enter gives an exact 3.50 m wall; the run continues; Enter alone ends it), the length-and-angle tag, arrow-key nudging of a wall (joined walls follow; one undo per burst) and of a door along its wall, the gap tags on the door ghost, the *Gap* fields and *Centre in its gap*, and the tape measure (two clicks, a slanted drag, Esc, no change to the scale).
+
+**Reading reference, 3 December 2026:** the Mbweni villa sheets (made in this project, A3 at 1:100) — ground floor PDF: 30 walls, 22 doors, 17 windows, 19 of 19 room names, scale from the 33.00 × 22.00 m dimensions matching 13 written room areas; the same sheet as a PNG: 28 walls, 19 doors, 18 names; first floor PDF: 36 walls, 22 doors, 27 windows, 24 names, scale matching 20 room areas.
+
+**Manual reference run, 2 December 2026:** the A-101 ground-floor CAD PDF (client drawing, not in the repo) gave 19 walls, 10 doors, 14 windows and 13 of 13 room names, with the scale read from the 14.00 m dimension. That's within 0.1% of the true scale.
 
 ## 2. Manual checks (not yet automated)
 

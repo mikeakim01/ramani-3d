@@ -7,7 +7,9 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { MATERIALS } from './catalog'
+import { assetById, MATERIALS, type AssetDef } from './catalog'
+import { partGeometry } from './files'
+import { interior } from './interior'
 import { buildRoof, type RoofStyle } from '../roof'
 
 export interface Part { geo: THREE.BufferGeometry; mat: THREE.Material; shadow: boolean }
@@ -536,6 +538,7 @@ export function partsOf(id: string, material: string | null = null, d: Detail = 
   else if (id === 'tree.maple') p = broadleaf('maple', d)
   else if (id === 'tree.cypress') p = cypress(d)
   else if (id === 'tree.banana') p = banana(d)
+  else if (id.startsWith('int.')) p = interior(id, material, assetById(id)?.materials[0] ?? 'lacquer.white')
   else if (id.startsWith('plant.')) p = plant(id, material, d)
   else p = outdoor(id, material, d)
   partCache.set(k, p)
@@ -550,6 +553,8 @@ export const buildable = (id: string) => partsOf(id, null, 'low').length > 0
  * detail: the simpler parts beyond ~45 m.
  */
 export function makeObject(id: string, material: string | null): THREE.Object3D {
+  const def = assetById(id)
+  if (def?.file) return makeFileObject(def, material)
   const build = (d: Detail) => {
     const g = new THREE.Group()
     for (const p of partsOf(id, material, d)) {
@@ -567,6 +572,32 @@ export function makeObject(id: string, material: string | null): THREE.Object3D 
     return lod
   }
   return build('high')
+}
+
+/**
+ * An asset from a model file: its shared mesh in the chosen finish, or, while the file
+ * is still loading, a faint box of its size so the layout reads straight away.
+ */
+export function makeFileObject(def: AssetDef, material: string | null): THREE.Object3D {
+  const g = new THREE.Group()
+  const geo = partGeometry(def.file!)
+  if (geo) {
+    const m = new THREE.Mesh(geo, swatch(material ?? def.materials[0] ?? 'metal.grey'))
+    // geometry and material are shared by every copy: never disposed with one of them
+    m.userData.shared = true
+    m.castShadow = true
+    m.receiveShadow = true
+    g.add(m)
+  } else {
+    const [w, d, h] = def.dims
+    const box = new THREE.BoxGeometry(w, h, d)
+    box.translate(0, h / 2, 0)
+    const m = new THREE.Mesh(box, mat('file-loading', '#9aa3ab', 0.9, { transparent: true, opacity: 0.22 }))
+    m.userData.owned = true
+    m.userData.placeholder = true
+    g.add(m)
+  }
+  return g
 }
 
 // ------------------------------------------------------------------ neighbouring houses

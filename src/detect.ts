@@ -447,7 +447,29 @@ function keepConnected(segs: Seg[]): Seg[] {
   const total = new Map<number, number>()
   segs.forEach((s, i) => total.set(find(i), (total.get(find(i)) ?? 0) + (s.s1 - s.s0)))
   const biggest = Math.max(...total.values())
-  return segs.filter((_, i) => total.get(find(i))! >= biggest * 0.15)
+  const main = [...total.entries()].find(([, v]) => v === biggest)![0]
+  // the main building's box, grown by a quarter: smaller groups far outside it are the
+  // sheet's border, title strip or a key plan, not another building
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  segs.forEach((s, i) => {
+    if (find(i) !== main) return
+    const r = rect(s, 0)
+    x0 = Math.min(x0, r.x0); y0 = Math.min(y0, r.y0); x1 = Math.max(x1, r.x1); y1 = Math.max(y1, r.y1)
+  })
+  const gx = (x1 - x0) * 0.25, gy = (y1 - y0) * 0.25
+  const box = new Map<number, { x0: number; y0: number; x1: number; y1: number }>()
+  segs.forEach((s, i) => {
+    const r = rect(s, 0), k = find(i), b = box.get(k)
+    box.set(k, b ? { x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.y0), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.y1) } : r)
+  })
+  const near = (k: number) => {
+    const b = box.get(k)!
+    return b.x0 < x1 + gx && b.x1 > x0 - gx && b.y0 < y1 + gy && b.y1 > y0 - gy
+  }
+  return segs.filter((_, i) => {
+    const k = find(i), t = total.get(k)!
+    return k === main || t >= biggest * 0.5 || (t >= biggest * 0.15 && near(k))
+  })
 }
 
 /** A wall that stops short of a perpendicular wall (door beside a corner) is extended to it. */

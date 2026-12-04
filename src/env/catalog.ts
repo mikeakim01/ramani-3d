@@ -1,15 +1,15 @@
 /**
  * The environment asset library: what can be placed, with its size, materials and licence.
  *
- * Every built-in asset is generated in code by `builders.ts` / `people.ts` (original work,
- * MIT like the app), so nothing is downloaded and nothing is unlicensed. An asset with a
- * `file` is a GLB under /env/ that replaces the built-in look when present (for example
- * CC0 Quaternius people); its `source` and `licence` say where it came from.
+ * Built-in assets are generated in code by `builders.ts` / `people.ts` (original work, MIT
+ * like the app). An asset with a `file` comes from a model file instead ("<file>.glb#<part>",
+ * bundled from src/env/assets and loaded on first use by `files.ts`): the storage racks,
+ * from a model the project owner supplied. Its `source` and `licence` say where it came from.
  */
 import type { EnvCategory } from './model'
 import type { RoofStyle } from '../roof'
 
-export type LibraryTab = 'people' | 'trees' | 'plants' | 'grass' | 'outdoor' | 'houses' | 'ground'
+export type LibraryTab = 'people' | 'trees' | 'plants' | 'grass' | 'outdoor' | 'interior' | 'storage' | 'houses' | 'ground'
 
 export interface AssetDef {
   id: string
@@ -23,11 +23,13 @@ export interface AssetDef {
   dims: [number, number, number]
   /** material ids this asset offers (first is the default) */
   materials: string[]
-  /** GLB file under /env/, null = built in code */
+  /** model file and part ("storage-racks.glb#heavy"), null = built in code */
   file: string | null
   source: string
   licence: string
   tags: string[]
+  /** furniture: true when people can walk over or under it (a rug, wall cabinets) */
+  walkable?: boolean
   /** people: where they belong, and the animations they have */
   setting?: 'indoor' | 'outdoor' | 'both'
   clips?: string[]
@@ -38,6 +40,29 @@ const MIT = 'MIT (same as the app)'
 
 const a = (d: Omit<AssetDef, 'file' | 'source' | 'licence' | 'materials'> & Partial<Pick<AssetDef, 'materials'>>): AssetDef =>
   ({ file: null, source: BUILT_IN, licence: MIT, materials: [], ...d })
+
+const FABRICS = ['fabric.grey', 'fabric.beige', 'fabric.navy', 'fabric.green', 'fabric.terracotta', 'leather.brown', 'leather.black']
+const WOODS = ['wood.oak', 'wood.walnut', 'wood.teak', 'lacquer.white', 'lacquer.black']
+const CABINETS = ['lacquer.white', 'lacquer.grey', 'lacquer.green', 'wood.oak', 'wood.walnut', 'lacquer.black']
+const BEDS = ['wood.oak', 'wood.walnut', 'fabric.grey', 'fabric.beige', 'fabric.navy', 'lacquer.white']
+const APPLIANCES = ['steel.brushed', 'lacquer.white', 'lacquer.black']
+const RUGS = ['rug.terracotta', 'rug.cream', 'rug.grey', 'rug.navy', 'rug.green']
+const SHADES = ['fabric.white', 'fabric.beige', 'lacquer.black']
+const PAINTS = ['paint.white', 'paint.silver', 'paint.black', 'paint.red', 'paint.blue']
+/** an interior piece, generated in code (interior.ts) */
+const i = (d: { id: string; name: string; group: string; dims: [number, number, number]; materials: string[]; tags: string[]; walkable?: boolean; setting?: AssetDef['setting'] }): AssetDef => ({
+  ...d, tab: 'interior', category: 'furniture', tags: [...d.tags, 'interior', 'furniture', 'indoor'], setting: d.setting ?? 'indoor',
+  file: null, source: BUILT_IN, licence: MIT,
+})
+
+const RACK_FINISHES = ['metal.grey', 'metal.galv', 'metal.black', 'metal.white', 'metal.blue', 'metal.green', 'metal.orange', 'wood.teak']
+/** a storage rack: one part of the racks model file */
+const r = (d: { id: string; name: string; group: string; part: string; dims: [number, number, number]; tags: string[] }): AssetDef => ({
+  id: d.id, name: d.name, tab: 'storage', category: 'furniture', group: d.group, dims: d.dims, tags: [...d.tags, 'storage', 'rack', 'indoor'],
+  materials: RACK_FINISHES, file: `storage-racks.glb#${d.part}`, setting: 'both',
+  source: 'Storage_racks.fbx, supplied by the project owner (Blender 3.2 export), converted to GLB',
+  licence: 'Supplied by the project owner',
+})
 
 export const PERSON_CLIPS = ['stand', 'idle', 'walk', 'sit', 'relax', 'talk', 'wave'] as const
 export type PersonClip = (typeof PERSON_CLIPS)[number]
@@ -92,6 +117,54 @@ export const ASSETS: AssetDef[] = [
   a({ id: 'light.bollard', name: 'Garden bollard light', tab: 'outdoor', category: 'light', group: 'Lighting', dims: [0.2, 0.2, 0.8], materials: ['metal.black', 'metal.white'], tags: ['light', 'path', 'bollard'] }),
   a({ id: 'light.post', name: 'Lamp post', tab: 'outdoor', category: 'light', group: 'Lighting', dims: [0.4, 0.4, 3.2], materials: ['metal.black', 'metal.white'], tags: ['street', 'light', 'post'] }),
   a({ id: 'light.spot', name: 'Tree uplight', tab: 'outdoor', category: 'light', group: 'Lighting', dims: [0.2, 0.2, 0.2], materials: ['metal.black'], tags: ['spot', 'uplight', 'light'] }),
+
+  // interior furniture, built in code by interior.ts: front towards +Z, on the floor (wall cabinets hang at 1.45 m)
+  i({ id: 'int.sofa3', name: 'Sofa, 3 seats', group: 'Living room', dims: [2.2, 0.92, 0.85], materials: FABRICS, tags: ['sofa', 'couch', 'settee', 'lounge', 'living'] }),
+  i({ id: 'int.sofa2', name: 'Sofa, 2 seats', group: 'Living room', dims: [1.6, 0.92, 0.85], materials: FABRICS, tags: ['sofa', 'loveseat', 'couch', 'living'] }),
+  i({ id: 'int.sofaL', name: 'Corner sofa', group: 'Living room', dims: [2.5, 1.92, 0.85], materials: FABRICS, tags: ['sofa', 'corner', 'sectional', 'chaise', 'l-shaped', 'living'] }),
+  i({ id: 'int.armchair', name: 'Armchair', group: 'Living room', dims: [0.86, 0.86, 0.85], materials: FABRICS, tags: ['chair', 'armchair', 'lounge', 'living'] }),
+  i({ id: 'int.coffee', name: 'Coffee table', group: 'Living room', dims: [1.2, 0.62, 0.42], materials: WOODS, tags: ['table', 'coffee', 'living'] }),
+  i({ id: 'int.sidetable', name: 'Side table', group: 'Living room', dims: [0.5, 0.5, 0.55], materials: WOODS, tags: ['table', 'side', 'round', 'living'] }),
+  i({ id: 'int.tvunit', name: 'TV unit with TV', group: 'Living room', dims: [1.8, 0.42, 1.32], materials: WOODS, tags: ['tv', 'television', 'media', 'console', 'living'] }),
+  i({ id: 'int.bookcase', name: 'Bookcase', group: 'Living room', dims: [1.0, 0.34, 2.0], materials: WOODS, tags: ['books', 'shelves', 'library', 'study'] }),
+  i({ id: 'int.floorlamp', name: 'Floor lamp', group: 'Living room', dims: [0.4, 0.4, 1.62], materials: SHADES, tags: ['lamp', 'light', 'reading'], walkable: false }),
+  i({ id: 'int.rug', name: 'Rug', group: 'Living room', dims: [2.4, 1.7, 0.012], materials: RUGS, tags: ['rug', 'carpet', 'mat'], walkable: true }),
+  i({ id: 'int.dining6', name: 'Dining table, 6 seats', group: 'Dining', dims: [1.8, 1.96, 0.9], materials: WOODS, tags: ['dining', 'table', 'chairs', 'meza'] }),
+  i({ id: 'int.dining4', name: 'Dining table, 4 seats', group: 'Dining', dims: [1.2, 1.96, 0.9], materials: WOODS, tags: ['dining', 'table', 'chairs', 'meza'] }),
+  i({ id: 'int.chair', name: 'Dining chair', group: 'Dining', dims: [0.44, 0.46, 0.92], materials: WOODS, tags: ['chair', 'dining', 'kiti'] }),
+  i({ id: 'int.barstool', name: 'Bar stool', group: 'Dining', dims: [0.4, 0.4, 0.75], materials: WOODS, tags: ['stool', 'bar', 'counter'] }),
+  i({ id: 'int.bedking', name: 'King bed (180 cm)', group: 'Bedroom', dims: [1.94, 2.15, 1.05], materials: BEDS, tags: ['bed', 'double', 'king', 'master', 'kitanda'] }),
+  i({ id: 'int.bedqueen', name: 'Double bed (150 cm)', group: 'Bedroom', dims: [1.64, 2.15, 1.05], materials: BEDS, tags: ['bed', 'double', 'queen', 'kitanda'] }),
+  i({ id: 'int.bedsingle', name: 'Single bed (90 cm)', group: 'Bedroom', dims: [1.09, 2.15, 1.05], materials: BEDS, tags: ['bed', 'single', 'child', 'kitanda'] }),
+  i({ id: 'int.bunk', name: 'Bunk bed', group: 'Bedroom', dims: [1.12, 2.06, 1.65], materials: WOODS, tags: ['bed', 'bunk', 'children', 'kids', 'double-decker'] }),
+  i({ id: 'int.nightstand', name: 'Bedside table and lamp', group: 'Bedroom', dims: [0.46, 0.41, 0.82], materials: WOODS, tags: ['bedside', 'nightstand', 'lamp'] }),
+  i({ id: 'int.wardrobe2', name: 'Wardrobe, 2 doors', group: 'Bedroom', dims: [1.1, 0.64, 2.1], materials: CABINETS, tags: ['wardrobe', 'closet', 'cupboard', 'kabati'] }),
+  i({ id: 'int.wardrobe3', name: 'Wardrobe, 3 doors', group: 'Bedroom', dims: [1.65, 0.64, 2.1], materials: CABINETS, tags: ['wardrobe', 'closet', 'cupboard', 'kabati'] }),
+  i({ id: 'int.dresser', name: 'Dresser with mirror', group: 'Bedroom', dims: [1.2, 0.48, 1.72], materials: WOODS, tags: ['dresser', 'drawers', 'mirror', 'dressing table'] }),
+  i({ id: 'int.cot', name: 'Baby cot', group: 'Bedroom', dims: [0.71, 1.31, 0.95], materials: WOODS, tags: ['cot', 'crib', 'baby', 'nursery'] }),
+  i({ id: 'int.kbase', name: 'Kitchen base units (1.2 m)', group: 'Kitchen', dims: [1.22, 0.62, 0.9], materials: CABINETS, tags: ['kitchen', 'cabinet', 'counter', 'worktop'] }),
+  i({ id: 'int.ksink', name: 'Sink unit (1.2 m)', group: 'Kitchen', dims: [1.22, 0.62, 1.16], materials: CABINETS, tags: ['kitchen', 'sink', 'tap', 'cabinet'] }),
+  i({ id: 'int.kwall', name: 'Wall cabinets (1.2 m)', group: 'Kitchen', dims: [1.2, 0.37, 2.15], materials: CABINETS, tags: ['kitchen', 'wall', 'cabinet', 'cupboard'], walkable: true }),
+  i({ id: 'int.cooker', name: 'Cooker with oven', group: 'Kitchen', dims: [0.6, 0.65, 0.9], materials: APPLIANCES, tags: ['cooker', 'stove', 'oven', 'hob', 'jiko'] }),
+  i({ id: 'int.fridge', name: 'Fridge-freezer', group: 'Kitchen', dims: [0.84, 0.74, 1.84], materials: APPLIANCES, tags: ['fridge', 'refrigerator', 'freezer', 'friji'] }),
+  i({ id: 'int.island', name: 'Kitchen island with stools', group: 'Kitchen', dims: [1.84, 1.27, 0.9], materials: CABINETS, tags: ['kitchen', 'island', 'breakfast', 'bar', 'stools'] }),
+  i({ id: 'int.toilet', name: 'Toilet', group: 'Bathroom', dims: [0.4, 0.62, 0.8], materials: [], tags: ['toilet', 'wc', 'choo', 'bathroom'] }),
+  i({ id: 'int.vanity', name: 'Basin with vanity and mirror', group: 'Bathroom', dims: [0.82, 0.5, 1.95], materials: CABINETS, tags: ['basin', 'sink', 'vanity', 'mirror', 'bathroom'] }),
+  i({ id: 'int.shower', name: 'Shower enclosure', group: 'Bathroom', dims: [0.92, 0.9, 2.08], materials: [], tags: ['shower', 'bathroom', 'glass'] }),
+  i({ id: 'int.bathtub', name: 'Bathtub', group: 'Bathroom', dims: [1.7, 0.75, 0.7], materials: [], tags: ['bath', 'bathtub', 'tub', 'bathroom'] }),
+  i({ id: 'int.desk', name: 'Desk with monitor', group: 'Office and laundry', dims: [1.4, 0.7, 1.24], materials: WOODS, tags: ['desk', 'office', 'study', 'computer', 'work'] }),
+  i({ id: 'int.officechair', name: 'Office chair', group: 'Office and laundry', dims: [0.62, 0.74, 1.08], materials: FABRICS, tags: ['chair', 'office', 'swivel', 'desk'] }),
+  i({ id: 'int.washer', name: 'Washing machine', group: 'Office and laundry', dims: [0.6, 0.64, 0.85], materials: APPLIANCES, tags: ['washing machine', 'washer', 'laundry', 'dobi'] }),
+  i({ id: 'int.workbench', name: 'Workbench with pegboard', group: 'Garage', dims: [1.8, 0.7, 1.9], materials: ['metal.grey', 'metal.blue', 'metal.orange', 'metal.black', 'metal.green'], tags: ['workbench', 'tools', 'garage', 'workshop'] }),
+  i({ id: 'int.car', name: 'Car (saloon)', group: 'Garage', dims: [1.94, 4.5, 1.31], materials: PAINTS, tags: ['car', 'vehicle', 'gari', 'garage', 'parking', 'driveway'], setting: 'both' }),
+
+  // storage racks, from a model file the project owner supplied (Storage_racks.fbx, converted to
+  // one GLB, metres, fronts facing +Z). Indoors they stand on the ground floor.
+  r({ id: 'storage.heavy', name: 'Heavy-duty shelf, 5 tiers', group: 'Shelving', part: 'heavy', dims: [1.7, 0.73, 1.8], tags: ['shelf', 'shelving', 'garage', 'warehouse', 'tyres', 'boltless'] }),
+  r({ id: 'storage.slim', name: 'Slim shelf, 5 tiers', group: 'Shelving', part: 'slim', dims: [1.25, 0.46, 1.63], tags: ['shelf', 'shelving', 'pantry', 'store', 'braced'] }),
+  r({ id: 'storage.backed', name: 'Shelf unit with back panel', group: 'Shelving', part: 'backed', dims: [1.22, 0.52, 1.58], tags: ['shelf', 'cabinet', 'bookcase', 'store', 'pantry'] }),
+  r({ id: 'storage.rail', name: 'Rack with top rail', group: 'Racks', part: 'rail', dims: [1.45, 0.57, 1.49], tags: ['rack', 'rail', 'hanging', 'laundry', 'shoes', 'garage'] }),
+  r({ id: 'storage.gondola', name: 'Shop shelf, double-sided', group: 'Shop', part: 'gondola', dims: [2.18, 0.79, 1.78], tags: ['shop', 'gondola', 'retail', 'supermarket', 'duka', 'shelf'] }),
 
   // neighbouring houses (placed in slots, not freely)
   a({ id: 'house.modern', name: 'Modern two-storey', tab: 'houses', group: 'Modern', dims: [12, 10, 6.6], tags: ['modern', 'flat roof', 'contemporary'] }),
@@ -164,6 +237,34 @@ export const MATERIALS: Record<string, { name: string; colour: string; rough: nu
   'wood.dark': { name: 'Dark wood', colour: '#5a3c26', rough: 0.7 },
   'metal.black': { name: 'Black metal', colour: '#222222', rough: 0.45, metal: 0.6 },
   'metal.white': { name: 'White metal', colour: '#e8e8e4', rough: 0.45, metal: 0.3 },
+  'fabric.grey': { name: 'Grey fabric', colour: '#8a8b8c', rough: 0.95 },
+  'fabric.beige': { name: 'Beige fabric', colour: '#cdbb9c', rough: 0.95 },
+  'fabric.green': { name: 'Green fabric', colour: '#5d7356', rough: 0.95 },
+  'fabric.terracotta': { name: 'Terracotta fabric', colour: '#b5643c', rough: 0.95 },
+  'leather.brown': { name: 'Brown leather', colour: '#6b4128', rough: 0.55 },
+  'leather.black': { name: 'Black leather', colour: '#232222', rough: 0.5 },
+  'wood.oak': { name: 'Oak', colour: '#b08454', rough: 0.6 },
+  'wood.walnut': { name: 'Walnut', colour: '#5e3f2a', rough: 0.55 },
+  'lacquer.white': { name: 'White', colour: '#efede8', rough: 0.4 },
+  'lacquer.grey': { name: 'Grey', colour: '#8f9396', rough: 0.4 },
+  'lacquer.green': { name: 'Sage green', colour: '#7d9384', rough: 0.4 },
+  'lacquer.black': { name: 'Black', colour: '#232425', rough: 0.4 },
+  'steel.brushed': { name: 'Brushed steel', colour: '#c2c6ca', rough: 0.3, metal: 0.8 },
+  'rug.cream': { name: 'Cream rug', colour: '#d9cfbb', rough: 1 },
+  'rug.grey': { name: 'Grey rug', colour: '#7d7f82', rough: 1 },
+  'rug.terracotta': { name: 'Terracotta rug', colour: '#a85a3a', rough: 1 },
+  'rug.navy': { name: 'Navy rug', colour: '#2f3d5c', rough: 1 },
+  'rug.green': { name: 'Green rug', colour: '#4f6b4c', rough: 1 },
+  'paint.white': { name: 'White paint', colour: '#eeeeec', rough: 0.25, metal: 0.3 },
+  'paint.silver': { name: 'Silver paint', colour: '#a9adb2', rough: 0.25, metal: 0.7 },
+  'paint.black': { name: 'Black paint', colour: '#18191b', rough: 0.25, metal: 0.4 },
+  'paint.red': { name: 'Red paint', colour: '#a3161b', rough: 0.25, metal: 0.4 },
+  'paint.blue': { name: 'Blue paint', colour: '#1f4f8f', rough: 0.25, metal: 0.4 },
+  'metal.grey': { name: 'Grey steel', colour: '#8d959c', rough: 0.45, metal: 0.55 },
+  'metal.galv': { name: 'Galvanised', colour: '#b9c0c4', rough: 0.35, metal: 0.75 },
+  'metal.blue': { name: 'Blue enamel', colour: '#2f5f8f', rough: 0.4, metal: 0.35 },
+  'metal.green': { name: 'Green enamel', colour: '#3c6e4c', rough: 0.4, metal: 0.35 },
+  'metal.orange': { name: 'Orange enamel', colour: '#d0622a', rough: 0.4, metal: 0.35 },
   'fabric.white': { name: 'White fabric', colour: '#f1efe9', rough: 0.95 },
   'fabric.navy': { name: 'Navy fabric', colour: '#2b3a55', rough: 0.95 },
   'stone.light': { name: 'Light stone', colour: '#cfc8bb', rough: 0.9 },

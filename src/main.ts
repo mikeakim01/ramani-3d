@@ -5,7 +5,7 @@ import { Viewer } from './viewer'
 import { exteriorDoors, findRooms, planOfLevel, type ExteriorDoor } from './rooms'
 import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx } from './model'
 import * as storage from './storage'
-import { roomAt, wallBounds } from './geometry'
+import { endNames, freeStretch, roomAt, wallBounds } from './geometry'
 import type { Rect } from './env/model'
 import type { Entry } from './env/presets'
 import { createProjectStore } from './store'
@@ -57,9 +57,9 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
   const STEPS: Record<number, StepDef> = {
     2: { title: 'Analyse', lead: 'Reading the drawing to learn its walls, openings, rooms and scale.', next: 'Review the results', focus: 'none', tools: [] },
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
-    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'pan'] },
-    5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'pan'] },
-    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'pan'] },
+    4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'tape', 'pan'] },
+    5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'tape', 'pan'] },
+    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'tape', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
   }
   const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
@@ -70,6 +70,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     door: { label: 'Add door', key: 'D', icon: 'M5 20h4M5 20V6a14 14 0 0 1 14 14H9' },
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
     label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
+    tape: { label: 'Tape measure · click two points', key: 'M', icon: 'M4 8h16v8H4zM8 8v3M12 8v4M16 8v3' },
     scale: { label: 'Measure', key: 'S', icon: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2' },
     pan: { label: 'Pan', key: 'H', icon: 'M12 3v18M3 12h18' },
     entrance: { label: 'Pick entrance', key: 'E', icon: 'M4 21h16M7 21V4h10v17M14 12h.01' },
@@ -783,7 +784,27 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
         b.onclick = () => setW(m)
         widths.append(b)
       }
-      box.append(title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'), field('Kind', k), field('Type', st), field('Width (m)', numInput(o.w, 0.05, setW)), widths)
+      // where it sits: the clear gap to the next wall face or opening on each side
+      const fs = freeStretch(w, o.at, lv().walls, o.id)
+      const names = endNames(w)
+      const gapA = o.at - o.w / 2 - fs.lo, gapB = fs.hi - (o.at + o.w / 2)
+      const place = (at: number) => { o.at = Math.max(fs.lo + o.w / 2, Math.min(fs.hi - o.w / 2, at)); commit() }
+      const gapIn = (v: number, onSet: (n: number) => void) => {
+        const i = numInput(Math.max(0, v), 0.05, onSet)
+        i.min = '0'
+        i.onchange = () => { const n = parseFloat(i.value); if (n >= 0) onSet(n) }
+        return i
+      }
+      const gaps = el('div', 'row2')
+      gaps.append(
+        field(`Gap ${names.a} (m)`, gapIn(gapA, (n) => place(fs.lo + n + o.w / 2))),
+        field(`Gap ${names.b} (m)`, gapIn(gapB, (n) => place(fs.hi - n - o.w / 2))),
+      )
+      const centre = el('button', 'btn-line sm', 'Centre in its gap') as HTMLButtonElement
+      centre.type = 'button'
+      centre.disabled = Math.abs(gapA - gapB) < 0.01 || fs.hi - fs.lo < o.w
+      centre.onclick = () => place((fs.lo + fs.hi) / 2)
+      box.append(title(`Selected ${o.kind}`, o.kind === 'door' ? '#ffd60a' : '#3cc8ff'), field('Kind', k), field('Type', st), field('Width (m)', numInput(o.w, 0.05, setW)), widths, gaps, centre)
       if (o.kind === 'door') {
         const row = el('div', 'row2')
         const fs = el('button', 'btn-line sm', 'Flip swing (X)') as HTMLButtonElement
@@ -1067,6 +1088,13 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
     if (mod) return
+    if (editor.keyInput(e)) { e.preventDefault(); return }
+    if (e.key.startsWith('Arrow')) {
+      const st = e.shiftKey ? 0.5 : 0.05
+      const v = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key]
+      if (v && editor.nudge(v[0], v[1])) { e.preventDefault(); renderInspector() }
+      return
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') { if (editor.sel) { e.preventDefault(); deleteSel() } return }
     if (e.key === 'Escape') { if (editor.cancelDraft()) return; selectTool(STEPS[step].tools[0] ?? 'select'); editor.select(null); return }
     if (e.key.toLowerCase() === 'f') { editor.fit(); editor.render(); return }

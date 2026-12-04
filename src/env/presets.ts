@@ -149,7 +149,7 @@ export function frame(b: Rect, front: { x: number; y: number }) {
 const obj = (asset: string, category: EnvObject['category'], name: string, p: { x: number; y: number }, rot = 0, extra: Partial<EnvObject> = {}): EnvObject => ({
   id: envId('o'), asset, category, name, x: p.x, y: p.y, lift: 0, rot, scale: [1, 1, 1], material: null, visible: true, ...extra,
 })
-const catOf = (asset: string): EnvObject['category'] => (asset.startsWith('tree.') ? 'tree' : asset.startsWith('plant.') ? 'plant' : asset.startsWith('light.') || asset === 'outdoor.lantern' ? 'light' : asset.startsWith('person.') ? 'person' : 'outdoor')
+const catOf = (asset: string): EnvObject['category'] => (asset.startsWith('tree.') ? 'tree' : asset.startsWith('plant.') ? 'plant' : asset.startsWith('light.') || asset === 'outdoor.lantern' ? 'light' : asset.startsWith('person.') ? 'person' : asset.startsWith('storage.') ? 'furniture' : 'outdoor')
 const NAMES: Record<string, string> = {}
 const nameOf = (asset: string) => NAMES[asset] ?? asset.split('.')[1].replace(/^\w/, (c) => c.toUpperCase())
 

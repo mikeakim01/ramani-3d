@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { ASSETS, GROUNDS, NEIGHBOUR_DEFAULTS } from './catalog'
+import { ASSETS, assetById, GROUNDS, NEIGHBOUR_DEFAULTS } from './catalog'
+import { loadFile } from './files'
 import { makeHouse, makeObject } from './builders'
 import { defaultLook, makePerson } from './people'
 import { groundAtlas } from './terrain'
@@ -83,7 +84,10 @@ function pump() {
   busy = true
   const id = queue.shift()!
   // one thumbnail per idle slot keeps the studio responsive
-  setTimeout(() => {
+  // assets from model files wait for their file first (a failed file draws its outline box)
+  const file = assetById(id)?.file
+  const ready = file ? loadFile(file) : Promise.resolve()
+  void ready.then(() => setTimeout(() => {
     let url = ''
     try { url = render(id) } catch (e) { console.warn('thumbnail failed', id, e) }
     cache.set(id, url)
@@ -91,7 +95,7 @@ function pump() {
     waiting.delete(id)
     busy = false
     pump()
-  }, 0)
+  }, 0))
 }
 
 /** the thumbnail for an asset (or 'ground:<id>'), rendered on demand */

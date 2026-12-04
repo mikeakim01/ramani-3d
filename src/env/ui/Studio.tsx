@@ -12,6 +12,7 @@ import { addNeighbour, envId, paintGround, sculpt, QUALITIES, TIMES, type EnvObj
 import { PRESETS, buildPreset, deleteCustom, fromSaved, listSaved, saveCustom, toSaved } from '../presets'
 import { defaultLook } from '../people'
 import type { EnvPick, GizmoMode } from '../../viewer'
+import { lineHandles, zoneCorners, zoneHandles, type Handle } from '../handles'
 import { Inspector } from './Inspector'
 import { Library } from './Library'
 import { Seg, Toggle, type StudioApi } from './common'
@@ -44,6 +45,12 @@ export function Studio({ api }: { api: StudioApi }) {
   const [pts, setPts] = useState<{ x: number; y: number }[]>([])
   const [msg, setMsg] = useState('')
   const [guides, setGuides] = useState(true)
+  const [snap, setSnap] = useState(true)
+  const snapRef = useRef(snap); snapRef.current = snap
+  /** the point of the selected line last clicked: Delete removes it */
+  const [point, setPoint] = useState(-1)
+  const pointRef = useRef(point); pointRef.current = point
+  useEffect(() => { setPoint(-1) }, [sel])
   const [fps, setFps] = useState(0)
   const [lib, setLib] = useState<LibSheet>('peek')
   const autoTucked = useRef(false)
@@ -74,8 +81,11 @@ export function Studio({ api }: { api: StudioApi }) {
     const person = a.category === 'person'
     const o: EnvObject = {
       id: envId('o'), asset, category: a.category, name: `${a.name} ${n}`, x: at.x, y: at.y, lift: 0,
-      // people face the house; plants get a random turn so rows don't look stamped
-      rot: person ? Math.atan2(c.x - at.x, c.y - at.y) : Math.random() * Math.PI * 2,
+      // people face the house; furniture squares up to it (quarter turns, front towards it);
+      // plants get a random turn so rows don't look stamped
+      rot: person ? Math.atan2(c.x - at.x, c.y - at.y)
+        : a.category === 'furniture' ? Math.round(Math.atan2(c.x - at.x, c.y - at.y) / (Math.PI / 2)) * (Math.PI / 2)
+        : Math.random() * Math.PI * 2,
       scale: [1, 1, 1], material: null, visible: true,
       ...(person ? { anim: { clip: 'idle', speed: 1 }, look: { ...defaultLook(asset, n * 7 + e.objects.length) } } : {}),
     }
@@ -182,6 +192,102 @@ export function Studio({ api }: { api: StudioApi }) {
 
   useEffect(() => { v.setSketch(pts.length ? pts : null, tool.kind === 'zone') }, [pts, v, tool.kind])
   useEffect(() => { v.setGizmoMode(gizmo) }, [gizmo, v])
+  useEffect(() => { v.setSnap(snap) }, [snap, v])
+
+  // ---------------------------------------------------------------- handles on the selected line or zone
+  const rev = api.store.getState().rev
+  useEffect(() => {
+    const e = api.project().environment!
+    if (tool.kind !== 'select' || !sel) { v.setHandles(null); return }
+    if (sel.kind === 'line') {
+      const l = e.lines.find((x) => x.id === sel.id)
+      v.setHandles(l && !l.locked && l.visible ? lineHandles(l.points) : null, point)
+    } else if (sel.kind === 'zone') {
+      const z = e.zones.find((x) => x.id === sel.id)
+      v.setHandles(z && !z.locked && z.visible ? zoneHandles(z) : null)
+    } else v.setHandles(null)
+  }, [sel, tool.kind, rev, point, v, api])
+  useEffect(() => () => v.setHandles(null), [v])
+
+  const removePoint = useCallback((i: number) => {
+    const s = selRef.current
+    const line = s?.kind === 'line' ? api.project().environment!.lines.find((x) => x.id === s.id) : undefined
+    if (!line || i < 0 || i >= line.points.length) return false
+    if (line.points.length <= 2) { say('A line needs at least two points.'); return true }
+    line.points = line.points.filter((_, k) => k !== i)
+    setPoint(-1)
+    api.commit(`Remove a point from ${line.name.toLowerCase()}`)
+    say('Point removed.')
+    return true
+  }, [api])
+
+  // a handle drag edits a working copy shown as a sketch; letting go writes it back as one undo step
+  const dragRef = useRef<null | { h: Handle; start: { x: number; y: number }; pts: { x: number; y: number }[]; zone?: { x: number; y: number; w: number; h: number; rot: number }; moved: boolean }>(null)
+  useEffect(() => {
+    const sn = (q: { x: number; y: number }) => (snapRef.current ? { x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 } : q)
+    v.onHandle = (h, pt, phase) => {
+      const s = selRef.current
+      const e = api.project().environment!
+      const line = s?.kind === 'line' ? e.lines.find((x) => x.id === s.id) : undefined
+      const zone = s?.kind === 'zone' ? e.zones.find((x) => x.id === s.id) : undefined
+      if (!line && !zone) return
+      if (phase === 'double') {
+        if (line && h.kind === 'point') removePoint(h.i)
+        return
+      }
+      if (phase === 'down') {
+        const pts = line ? line.points.map((q) => ({ ...q })) : []
+        // dragging a "between" handle adds a point there
+        if (line && h.kind === 'insert') pts.splice(h.i + 1, 0, { x: h.x, y: h.y })
+        dragRef.current = { h: line && h.kind === 'insert' ? { ...h, kind: 'point', i: h.i + 1 } : h, start: pt, pts, zone: zone ? { x: zone.x, y: zone.y, w: zone.w, h: zone.h, rot: zone.rot } : undefined, moved: h.kind === 'insert' }
+        return
+      }
+      const d = dragRef.current
+      if (!d) return
+      if (Math.hypot(pt.x - d.start.x, pt.y - d.start.y) > 0.05) d.moved = true
+      if (line) {
+        if (d.h.kind === 'point') d.pts[d.h.i] = sn(pt)
+        else if (d.h.kind === 'move') {
+          const o = line.points[0], to = sn({ x: o.x + pt.x - d.start.x, y: o.y + pt.y - d.start.y })
+          d.pts = line.points.map((q) => ({ x: q.x + to.x - o.x, y: q.y + to.y - o.y }))
+        }
+        if (phase === 'move') { v.setSketch(d.pts, false); v.setHandles(lineHandles(d.pts)); return }
+        dragRef.current = null
+        v.setSketch(null)
+        if (!d.moved) {
+          // a click on a point picks it (Delete removes it)
+          if (d.h.kind === 'point') { setPoint(d.h.i); say(`Point ${d.h.i + 1} of ${line.points.length}: drag it, or press Delete to remove it.`) }
+          v.setHandles(lineHandles(line.points), d.h.kind === 'point' ? d.h.i : -1)
+          return
+        }
+        setPoint(-1)
+        line.points = d.pts
+        api.commit(`${d.h.kind === 'move' ? 'Move' : 'Reshape'} ${line.name.toLowerCase()}`)
+        return
+      }
+      if (zone && d.zone) {
+        const z = { ...d.zone }
+        if (d.h.kind === 'move') {
+          const c = sn({ x: d.zone.x + pt.x - d.start.x, y: d.zone.y + pt.y - d.start.y })
+          z.x = c.x; z.y = c.y
+        } else if (d.h.kind === 'size') {
+          // the corner follows the pointer; the centre stays put
+          const c = Math.cos(z.rot), si = Math.sin(z.rot)
+          const dx = pt.x - z.x, dy = pt.y - z.y
+          const u = dx * c + dy * si, w = -dx * si + dy * c
+          const r = (n: number) => (snapRef.current ? Math.round(n * 10) / 10 : n)
+          z.w = Math.max(0.5, r(Math.abs(u) * 2)); z.h = Math.max(0.5, r(Math.abs(w) * 2))
+        }
+        if (phase === 'move') { v.setSketch(zoneCorners(z), true); v.setHandles(zoneHandles(z)); return }
+        dragRef.current = null
+        v.setSketch(null)
+        if (!d.moved) { v.setHandles(zoneHandles(zone)); return }
+        Object.assign(zone, { x: z.x, y: z.y, w: z.w, h: z.h })
+        api.commit(`${d.h.kind === 'move' ? 'Move' : 'Resize'} ${zone.name.toLowerCase()}`)
+      }
+    }
+    return () => { v.onHandle = undefined }
+  }, [v, api, removePoint])
   useEffect(() => { v.env.setGuides(guides) }, [guides, v])
 
   const finishLine = useCallback(() => {
@@ -256,17 +362,21 @@ export function Studio({ api }: { api: StudioApi }) {
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); const l = api.redo(); if (l) say(`Redone: ${l.toLowerCase()}.`); return }
       if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(); return }
       if (mod) return
-      if (e.key === 'Delete' || e.key === 'Backspace') { if (selRef.current) { e.preventDefault(); remove() } return }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selRef.current) { e.preventDefault(); if (!(pointRef.current >= 0 && removePoint(pointRef.current))) remove() }
+        return
+      }
       if (e.key === 'Enter' && toolRef.current.kind === 'line') { finishLine(); return }
       if (e.key === 'Escape') { if (toolRef.current.kind !== 'select') setTool({ kind: 'select' }); else select(null); say(''); return }
       const k = e.key.toLowerCase()
       if (k === 'm' || k === 'g') setGizmo('translate')
       else if (k === 'r') setGizmo('rotate')
       else if (k === 's') setGizmo('scale')
+      else if (k === 'q') setSnap((x) => !x)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [api, duplicate, remove, finishLine, select])
+  }, [api, duplicate, remove, removePoint, finishLine, select])
 
   // ---------------------------------------------------------------- drag and drop from the library onto the view
   useEffect(() => {
@@ -353,6 +463,7 @@ export function Studio({ api }: { api: StudioApi }) {
         <button type="button" className={tool.kind === 'select' && gizmo === 'translate' ? 'on' : ''} onClick={() => { setTool({ kind: 'select' }); setGizmo('translate') }} title="Select and move (M)">Move</button>
         <button type="button" className={tool.kind === 'select' && gizmo === 'rotate' ? 'on' : ''} onClick={() => { setTool({ kind: 'select' }); setGizmo('rotate') }} title="Rotate (R)">Rotate</button>
         <button type="button" className={tool.kind === 'select' && gizmo === 'scale' ? 'on' : ''} onClick={() => { setTool({ kind: 'select' }); setGizmo('scale') }} title="Resize (S)">Resize</button>
+        <button type="button" className={snap ? 'on' : ''} aria-pressed={snap} onClick={() => setSnap(!snap)} title="Snap: moves in 10 cm steps, turns in 15° steps (Q)">Snap</button>
         <span className="sep" />
         {(['raise', 'lower', 'smooth', 'flatten'] as SculptMode[]).map((m) => (
           <button key={m} type="button" className={tool.kind === 'sculpt' && tool.mode === m ? 'on' : ''} onClick={() => setTool({ kind: 'sculpt', mode: m })} title={`Terrain: ${m}`}>{m[0].toUpperCase() + m.slice(1)}</button>
@@ -400,3 +511,4 @@ export function Studio({ api }: { api: StudioApi }) {
 }
 
 const assetLabel = (groundId: string) => (groundById(groundId)?.name ?? groundId).toLowerCase()
+

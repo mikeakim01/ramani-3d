@@ -4,6 +4,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
+import type { Handle } from './env/handles'
+import { assetById } from './env/catalog'
 import { EnvScene } from './env/scene'
 import { Atmosphere } from './env/atmosphere'
 import { neighbourPlace, NEIGHBOUR_SIZE, type Environment, type Rect } from './env/model'
@@ -34,6 +36,9 @@ export interface EnvPick { kind: 'object' | 'line' | 'zone' | 'neighbour'; id: s
 /** a transform made with the gizmo, in plan terms */
 export interface EnvMove { x: number; y: number; lift: number; rot: number; scale: [number, number, number] }
 export type GizmoMode = 'translate' | 'rotate' | 'scale'
+/** a drag handle on a road, path, wall or planting zone, in plan metres */
+export type EnvHandle = Handle
+export type HandlePhase = 'down' | 'move' | 'up' | 'double'
 
 /** The 3D model, generated from the plan model on every change. */
 export class Viewer {
@@ -90,6 +95,13 @@ export class Viewer {
   onEnvPlace?: (pt: { x: number; y: number }) => void
   /** pointer over the ground while a brush is active (to draw the brush ring) */
   onHover?: (pt: { x: number; y: number }) => void
+  /** drag handles of the selected line or zone */
+  onHandle?: (h: EnvHandle, pt: { x: number; y: number }, phase: HandlePhase) => void
+  private handles: THREE.Group | null = null
+  private handleDrag: EnvHandle | null = null
+  private lastHandleUp = { t: 0, key: '' }
+  /** snap moves to 10 cm, turns to 15° and sizes to 5 % */
+  snap = true
   /** terrain brushes: down / move / up with plan points */
   brush: ((pt: { x: number; y: number }, phase: 'down' | 'move' | 'up') => void) | null = null
   private ray = new THREE.Raycaster()
@@ -399,6 +411,7 @@ export class Viewer {
     if (o.furniture) {
       const blockers = blockersOf(lv, X, Z, s)
       for (const z of furnitureZones(lv, rooms)) furnish(this.model, z, X, Z, s, this.mats, blockers)
+      this.syncAutoFurniture()
     }
 
     // with a roof on, room names would float over it: keep only the entrance marker
@@ -465,6 +478,7 @@ export class Viewer {
   setEnvironment(e: Environment | undefined) {
     this.envData = e ?? null
     this.envOn = !!e && e.settings.visible
+    this.syncAutoFurniture()
     if (!e) { this.env.root.visible = false; this.studioLight(); this.select(null); return }
     this.env.sync(e, this.buildingRect)
     if (this.envOn) this.applyEnv()
@@ -482,6 +496,22 @@ export class Viewer {
     this.env.setLampLevel(lamps)
     this.controls.maxDistance = 260
     this.envSolids = this.solidsOf(e)
+  }
+
+  /**
+   * The model's automatic furniture (simple shapes per room) steps aside in any room where
+   * furniture has been placed from the Studio, so the two never overlap. Hiding the
+   * surroundings brings it back.
+   */
+  private syncAutoFurniture() {
+    const e = this.envData
+    const placed = e && e.settings.visible
+      ? e.objects.filter((o) => o.visible && o.category === 'furniture' && o.lift < 1).map((o) => ({ x: o.x + this.origin.x, z: o.y + this.origin.z }))
+      : []
+    this.model.traverse((g) => {
+      const r = g.userData.furnZone as { x0: number; z0: number; x1: number; z1: number } | undefined
+      if (r) g.visible = !placed.some((p) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1)
+    })
   }
 
   /** walk-mode collision for neighbours, walls, fences, hedges and tree trunks (scene space) */
@@ -505,6 +535,13 @@ export class Viewer {
       }
     }
     for (const t of e.objects) {
+      if (t.visible && t.category === 'furniture' && !assetById(t.asset)?.walkable) {
+        // a rack is a solid box of its footprint
+        const d = assetById(t.asset)?.dims ?? [1, 1, 1]
+        out.push({ cx: t.x + o.x, cz: t.y + o.z, hl: (d[0] * t.scale[0]) / 2, ht: (d[1] * t.scale[2]) / 2, c: Math.cos(-t.rot), s: Math.sin(-t.rot) })
+        continue
+      }
+      if (t.category === 'furniture') continue
       if (!t.visible || (t.category !== 'tree' && t.asset !== 'outdoor.fountain' && t.asset !== 'outdoor.pergola')) continue
       const r = t.category === 'tree' ? 0.3 : t.asset === 'outdoor.fountain' ? 1.2 : 0.1
       out.push({ cx: t.x + o.x, cz: t.y + o.z, hl: r, ht: r, c: 1, s: 0 })
@@ -529,6 +566,11 @@ export class Viewer {
       // keep objects on the ground while they move
       const obj = this.gizmo.object
       if (obj && this.gizmo.getMode() === 'translate' && this.selected?.kind === 'object') {
+        if (this.snap) {
+          // 10 cm steps in plan terms (the scene is offset by the origin)
+          obj.position.x = Math.round((obj.position.x - this.origin.x) * 10) / 10 + this.origin.x
+          obj.position.z = Math.round((obj.position.z - this.origin.z) * 10) / 10 + this.origin.z
+        }
         const lift = (obj.userData.lift as number) ?? 0
         obj.position.y = this.env.groundAt(obj.position.x, obj.position.z) + lift
       }
@@ -538,6 +580,15 @@ export class Viewer {
     let brushing = false
     el.addEventListener('pointerdown', (e) => {
       if (!this.envEdit || this.mode !== 'orbit' || e.button !== 0) return
+      const h = this.handleAt(e.clientX, e.clientY)
+      if (h) {
+        const pt = this.planPointAt(e.clientX, e.clientY) ?? { x: h.x, y: h.y }
+        this.handleDrag = h
+        this.controls.enabled = false
+        el.setPointerCapture?.(e.pointerId)
+        this.onHandle?.(h, pt, 'down')
+        return
+      }
       down = { x: e.clientX, y: e.clientY, t: performance.now() }
       if (this.brush && !this.gizmo.dragging) {
         const pt = this.planPointAt(e.clientX, e.clientY)
@@ -545,6 +596,12 @@ export class Viewer {
       }
     })
     el.addEventListener('pointermove', (e) => {
+      if (this.handleDrag && this.envEdit) {
+        const pt = this.planPointAt(e.clientX, e.clientY)
+        if (pt) this.onHandle?.(this.handleDrag, pt, 'move')
+        return
+      }
+      if (this.handles && this.envEdit && !e.buttons) el.style.cursor = this.handleAt(e.clientX, e.clientY) ? 'grab' : ''
       if (!this.brush || !this.envEdit) return
       const pt = this.planPointAt(e.clientX, e.clientY)
       if (!pt) return
@@ -552,6 +609,21 @@ export class Viewer {
       if (brushing) this.brush(pt, 'move')
     })
     el.addEventListener('pointerup', (e) => {
+      if (this.handleDrag) {
+        const h = this.handleDrag
+        this.handleDrag = null
+        this.controls.enabled = this.mode === 'orbit'
+        const pt = this.planPointAt(e.clientX, e.clientY) ?? { x: h.x, y: h.y }
+        this.onHandle?.(h, pt, 'up')
+        // a second quick press on the same point handle: double (removes the point)
+        const key = `${h.kind}:${h.i}`, now = performance.now()
+        if (h.kind === 'point' && this.lastHandleUp.key === key && now - this.lastHandleUp.t < 650) {
+          this.lastHandleUp = { t: 0, key: '' }
+          this.onHandle?.(h, pt, 'double')
+        } else this.lastHandleUp = { t: now, key }
+        down = null
+        return
+      }
       if (brushing) {
         brushing = false
         this.controls.enabled = this.mode === 'orbit'
@@ -633,6 +705,58 @@ export class Viewer {
     this.sketch = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe10600, depthTest: false, transparent: true }))
     this.sketch.renderOrder = 20
     this.env.root.add(this.sketch)
+  }
+
+  /**
+   * Drag handles for the selected line or zone: round ones on the points, small
+   * ones between points (drag to add a point), a square to move the whole thing,
+   * and a diamond to resize a zone. null removes them.
+   */
+  setHandles(hs: EnvHandle[] | null, active = -1) {
+    if (this.handles) {
+      this.env.root.remove(this.handles)
+      this.handles.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose() } })
+      this.handles = null
+    }
+    if (!hs?.length) { this.renderer.domElement.style.cursor = ''; return }
+    const g = new THREE.Group()
+    g.name = 'handles'
+    for (const h of hs) {
+      const geo = h.kind === 'point' ? new THREE.SphereGeometry(0.5, 16, 10)
+        : h.kind === 'insert' ? new THREE.SphereGeometry(0.32, 12, 8)
+        : h.kind === 'move' ? new THREE.BoxGeometry(0.9, 0.9, 0.9)
+        : new THREE.OctahedronGeometry(0.6)
+      const color = h.kind === 'point' ? (h.i === active ? 0xe10600 : 0xffffff) : h.kind === 'insert' ? 0xffd60a : h.kind === 'move' ? 0xe10600 : 0x3cc8ff
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: h.kind === 'insert' ? 0.8 : 0.95 }))
+      m.renderOrder = 30
+      m.position.set(h.x, this.env.groundAt(h.x, h.y) + 0.35, h.y)
+      m.userData.handle = h
+      g.add(m)
+    }
+    this.handles = g
+    this.env.root.add(g)
+    this.scaleHandles()
+  }
+
+  /** handles stay about the same size on screen */
+  private scaleHandles() {
+    if (!this.handles) return
+    const k = Math.max(0.25, Math.min(3, this.camera.position.distanceTo(this.controls.target) * 0.018))
+    for (const m of this.handles.children) m.scale.setScalar(k)
+  }
+
+  private handleAt(cx: number, cy: number): EnvHandle | null {
+    if (!this.handles) return null
+    this.ray.setFromCamera(this.ndc(cx, cy), this.camera)
+    const hit = this.ray.intersectObjects(this.handles.children, false)[0]
+    return (hit?.object.userData.handle as EnvHandle) ?? null
+  }
+
+  /** gizmo snapping (moves snap in 10 cm steps; see the objectChange handler) */
+  setSnap(on: boolean) {
+    this.snap = on
+    this.gizmo.setRotationSnap(on ? Math.PI / 12 : null)
+    this.gizmo.setScaleSnap(on ? 0.05 : null)
   }
 
   /** brush cursor ring on the ground (terrain tools); null hides it */
@@ -785,6 +909,7 @@ export class Viewer {
     if (this.envOn) {
       this.env.tick(dt, this.camera, this.origin)
       if (this.selBox.visible && this.selected?.kind === 'object') this.updateSelBox()
+      this.scaleHandles()
     }
     this.renderer.render(this.scene, this.camera)
     this.placeLabels()
@@ -1191,6 +1316,12 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
     if (!best || cost < best.cost - 1e-6) best = { t, cost }
   }
   if (!best || best.cost >= 100) return // the main piece can't go anywhere: leave the room empty
+  // one group per room, so it can step aside when real furniture is placed there
+  const zone = new THREE.Group()
+  zone.name = `furniture ${z.name}`
+  const xa = X(z.x), xb = X(z.x + z.w), za = Z(z.y), zb = Z(z.y + z.h)
+  zone.userData.furnZone = { x0: Math.min(xa, xb), z0: Math.min(za, zb), x1: Math.max(xa, xb), z1: Math.max(za, zb) }
+  group.add(zone)
   for (const it of items) {
     if (hits(it, best.t)) continue
     const w = world(it, best.t)
@@ -1198,7 +1329,7 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
     const mesh = new THREE.Mesh(g, it.mat === 'glass' ? m.glass : (m[it.mat] as THREE.Material))
     mesh.castShadow = it.mat !== 'glass' && it.mat !== 'rug'
     mesh.receiveShadow = true
-    group.add(mesh)
+    zone.add(mesh)
   }
 }
 

@@ -13,6 +13,7 @@ import { lampGlass, makeHouse, makeObject, mat, partsOf, rng, swatch } from './b
 import { makePerson, defaultLook, type Look, type Person } from './people'
 import { makeGrass, makeTerrain, type GrassView, type TerrainView } from './terrain'
 import { LAMP_LIGHTS } from './atmosphere'
+import { fileState, onFileReady } from './files'
 import { decodeF32, heightAt, neighbourPlace, type EnvLine, type EnvObject, type Environment, type Neighbour, type PlantingZone, type Rect } from './model'
 
 interface Item { sig: string; obj: THREE.Object3D }
@@ -59,7 +60,11 @@ export class EnvScene {
     this.far.receiveShadow = true
     this.far.name = 'far-ground'
     this.root.add(this.guides, this.lamps, this.far)
+    // a model file arriving swaps its placeholders for the real thing
+    this.offFile = onFileReady(() => { if (this.env) this.sync(this.env, this.building) })
   }
+
+  private offFile: () => void
 
   /** ground height at a plan point: the terrain, or the floor inside the building */
   groundAt(x: number, y: number): number {
@@ -110,7 +115,7 @@ export class EnvScene {
       if (this.grass) this.root.add(this.grass.group)
       this.grassSig = gSig
     }
-    this.syncList(this.objects, env.objects, (o) => JSON.stringify(o) + this.groundSig(o.x, o.y), (o) => this.makeObj(o), (id) => this.people.delete(id))
+    this.syncList(this.objects, env.objects, (o) => JSON.stringify(o) + this.groundSig(o.x, o.y) + this.fileSig(o.asset), (o) => this.makeObj(o), (id) => this.people.delete(id))
     this.syncList(this.lines, env.lines, (l) => JSON.stringify(l) + this.terrainSig, (l) => this.makeLine(l))
     this.syncList(this.zones, env.zones, (z) => JSON.stringify(z) + this.terrainSig, (z) => this.makeZone(z))
     this.syncList(this.houses, env.neighbours, (n) => JSON.stringify(n) + JSON.stringify(env.settings.plot) + JSON.stringify(env.settings.front) + this.terrainSig, (n) => this.makeHouse(n))
@@ -139,6 +144,12 @@ export class EnvScene {
   }
 
   private groundSig(x: number, y: number) { return this.groundAt(x, y).toFixed(3) }
+
+  /** objects from model files rebuild when their file has loaded */
+  private fileSig(asset: string) {
+    const f = assetById(asset)?.file
+    return f ? `|${fileState(f)}` : ''
+  }
 
   private syncList<T extends { id: string }>(map: Map<string, Item>, list: T[], sig: (v: T) => string, make: (v: T) => THREE.Object3D, gone?: (id: string) => void) {
     const ids = new Set(list.map((v) => v.id))
@@ -444,6 +455,7 @@ export class EnvScene {
   }
 
   dispose() {
+    this.offFile()
     for (const m of [this.objects, this.lines, this.zones, this.houses]) { for (const it of m.values()) disposeOwned(it.obj); m.clear() }
     this.people.clear()
     this.terrain?.dispose()

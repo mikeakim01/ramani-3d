@@ -1,8 +1,9 @@
 import type { DoorStyle, Opening, Pt, Room, Wall, WindowStyle } from './types'
 import { level, wallsToMetres, type Level, type Project } from './model'
 import { DEFAULTS, len, pointAt, projectOnSeg, roomColor, styleOf, uid } from './types'
+import { freeStretch } from './geometry'
 
-export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'label' | 'pan' | 'entrance'
+export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
 export type Sel =
   | { kind: 'wall'; id: string }
@@ -30,6 +31,9 @@ export class Editor {
   private draft: SVGGElement
   private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } = null
   private scaleA: Pt | null = null
+  /** tape measure: first end while measuring, and where the press started (a drag measures too) */
+  private tapeA: Pt | null = null
+  private tapeDown: { x: number; y: number } | null = null
   /** settings for new walls, doors and windows (set from the tool bar) */
   opts: { wallT: number | null; doorStyle: DoorStyle; doorW: number; windowStyle: WindowStyle; windowW: number; sill: number; head: number } = {
     wallT: null, doorStyle: 'single', doorW: DEFAULTS.door, windowStyle: 'casement', windowW: DEFAULTS.window, sill: DEFAULTS.sill, head: DEFAULTS.head,
@@ -39,6 +43,12 @@ export class Editor {
   /** click-to-chain wall drawing: first and last point of the run */
   private chainStart: Pt | null = null
   private chainLast: Pt | null = null
+  /** a length typed while drawing a run of walls ("3.5", then Enter) */
+  private typed = ''
+  /** last pointer position over the plan, and whether Shift was held (direction of a typed wall) */
+  private lastQ: Pt | null = null
+  private lastFree = false
+  private nudgeTimer = 0
   private pointers = new Map<number, { x: number; y: number }>()
   /** last press, to spot double-clicks (the overlay is redrawn between clicks, so the browser misses them) */
   private lastDown = { t: 0, x: 0, y: 0 }
@@ -107,8 +117,10 @@ export class Editor {
   }
 
   setTool(t: Tool) {
+    this.typed = ''
     this.tool = t
     this.scaleA = null
+    this.tapeA = null
     this.chainStart = this.chainLast = null
     this.draft.innerHTML = ''
     this.el.dataset.tool = t
@@ -123,7 +135,9 @@ export class Editor {
 
   /** Esc: end a wall run or a measurement in progress. Returns true if something was cancelled. */
   cancelDraft() {
-    if (!this.chainLast && !this.scaleA && !this.drag) return false
+    if (!this.chainLast && !this.scaleA && !this.drag && !this.tapeA && !this.draft.querySelector('.tape')) return false
+    this.typed = ''
+    this.tapeA = null
     this.chainStart = this.chainLast = null
     this.scaleA = null
     this.drag = null
@@ -330,6 +344,14 @@ export class Editor {
           if (d / this.u > 4) this.onScalePicked(d / this.m)
           return
         }
+        case 'tape': {
+          const p = this.snap(q).p
+          if (!this.tapeA) { this.tapeA = p; this.tapeDown = { x: e.clientX, y: e.clientY }; this.drawTape(p, p); return }
+          this.drawTape(this.tapeA, this.tapeEnd(this.tapeA, q, e.shiftKey))
+          this.tapeA = null
+          this.tapeDown = null
+          return
+        }
         case 'entrance': {
           const mark = target.closest('[data-op]') as SVGElement | null
           if (mark && this.candidates.has(mark.dataset.op!)) { this.onPickEntrance(mark.dataset.wall!, mark.dataset.op!); return }
@@ -366,7 +388,14 @@ export class Editor {
         return
       }
       const q = this.toPlan(e)
+      this.lastQ = q
+      this.lastFree = e.shiftKey
       if (this.tool === 'scale' && this.scaleA) { this.drawScale(this.scaleA, q); return }
+      if (this.tool === 'tape') {
+        if (this.tapeA) this.drawTape(this.tapeA, this.tapeEnd(this.tapeA, q, e.shiftKey))
+        else if (!this.draft.querySelector('.tape')) this.draft.innerHTML = this.guidesSvg(this.snap(q))
+        return
+      }
       const d = this.drag
       if (!d) {
         // hover previews: where a wall would start or continue, where a door or window would go
@@ -430,8 +459,13 @@ export class Editor {
       } else if (d.type === 'opening') {
         const w = this.wall(d.wallId)!
         const o = w.openings.find((x) => x.id === d.id)!
-        o.at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, projectOnSeg(q, w.a, w.b).s))
+        let at = Math.max(o.w / 2, Math.min(len(w) - o.w / 2, projectOnSeg(q, w.a, w.b).s))
+        const fs = freeStretch(w, at, this.lv.walls, o.id)
+        const mid = (fs.lo + fs.hi) / 2
+        if (fs.hi - fs.lo >= o.w && Math.abs(at - mid) < Math.max(0.08, 10 * this.u)) at = mid
+        o.at = at
         this.onChange('live')
+        this.draft.innerHTML = this.gapTags(w, o.at, o.w, o.id)
       } else if (d.type === 'label') {
         const l = this.lv.labels.find((x) => x.id === d.id)!
         l.p = q
@@ -442,6 +476,12 @@ export class Editor {
     const up = (e: PointerEvent) => {
       this.pointers.delete(e.pointerId)
       if (this.pointers.size < 2) this.pinch = null
+      // tape: a press, drag and release measures in one go
+      if (this.tool === 'tape' && this.tapeA && this.tapeDown && Math.hypot(e.clientX - this.tapeDown.x, e.clientY - this.tapeDown.y) > 8) {
+        this.drawTape(this.tapeA, this.tapeEnd(this.tapeA, this.toPlan(e), e.shiftKey))
+        this.tapeA = null
+      }
+      this.tapeDown = null
       const d = this.drag
       this.drag = null
       if (!d || !this.p) return
@@ -467,9 +507,12 @@ export class Editor {
       } else if (d.type === 'resize') {
         this.draft.innerHTML = ''
         this.onChange('commit', 'Resize opening')
-      } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') this.onChange('commit', d.type === 'end' ? 'Move wall end' : d.type === 'opening' ? 'Move opening' : 'Move name')
+      } else if (d.type === 'end' || d.type === 'opening' || d.type === 'label') {
+        if (d.type === 'opening') this.draft.innerHTML = ''
+        this.onChange('commit', d.type === 'end' ? 'Move wall end' : d.type === 'opening' ? 'Move opening' : 'Move name')
+      }
     }
-    el.addEventListener('pointerleave', () => { if (!this.drag && !this.chainLast && !this.scaleA) this.draft.innerHTML = '' })
+    el.addEventListener('pointerleave', () => { if (!this.drag && !this.chainLast && !this.scaleA && !this.tapeA && this.tool !== 'tape') this.draft.innerHTML = '' })
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', up)
   }
@@ -532,11 +575,11 @@ export class Editor {
     return g + mark
   }
 
-  private measureSvg(a: Pt, b: Pt) {
+  private measureSvg(a: Pt, b: Pt, text?: string) {
     const sw = this.u
     const m = Math.hypot(b.x - a.x, b.y - a.y)
-    if (m < 0.05) return ''
-    const t = `${m.toFixed(2)} m`
+    if (m < 0.05 && !text) return ''
+    const t = text ?? `${m.toFixed(2)} m`
     const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 - 12 * sw
     return `<g class="measure-tag"><rect x="${x - (t.length * 3.6 + 6) * sw}" y="${y - 11 * sw}" width="${(t.length * 7.2 + 12) * sw}" height="${16 * sw}" rx="${2 * sw}"/><text x="${x}" y="${y + 1 * sw}" font-size="${12 * sw}">${t}</text></g>`
   }
@@ -546,8 +589,16 @@ export class Editor {
     const sn = this.snap(q)
     let html = ''
     if (from) {
-      const b = this.ortho(from, sn.p, free)
-      html += `<line class="wall draft" x1="${from.x}" y1="${from.y}" x2="${b.x}" y2="${b.y}" stroke-width="${this.defaultT()}"/>` + this.measureSvg(from, b)
+      let b = this.ortho(from, sn.p, free)
+      const typed = from === this.chainLast ? this.typedLength() : null
+      if (typed !== null) b = this.along(from, b, typed)
+      const m = Math.hypot(b.x - from.x, b.y - from.y)
+      // angle the way a drawing reads it: 0° to the right, 90° up the sheet
+      const deg = m > 0.01 ? ((Math.round((Math.atan2(from.y - b.y, b.x - from.x) * 180) / Math.PI) % 360) + 360) % 360 : 0
+      const text = this.typed
+        ? `${this.typed}▏m · ${deg}° · Enter`
+        : `${m.toFixed(2)} m · ${deg}°${from === this.chainLast && Editor.keys ? ' · type a length' : ''}`
+      html += `<line class="wall draft" x1="${from.x}" y1="${from.y}" x2="${b.x}" y2="${b.y}" stroke-width="${this.defaultT()}"/>` + this.measureSvg(from, b, text)
       if (this.chainStart && this.chainLast) html += `<circle class="chain-start" cx="${this.chainStart.x}" cy="${this.chainStart.y}" r="${8 * this.u}" stroke-width="${2 * this.u}"/>`
     }
     this.draft.innerHTML = html + this.guidesSvg(sn)
@@ -613,20 +664,137 @@ export class Editor {
     const clash = (at: number) => busy.some(([a, b]) => at + width / 2 > a && at - width / 2 < b)
     const lo = width / 2 + 0.02, hi = L - width / 2 - 0.02
     let at = Math.max(lo, Math.min(hi, hit.s))
+    // close to the middle of its clear stretch: snap to the middle
+    const fs = freeStretch(hit.w, at, this.lv.walls)
+    const mid = (fs.lo + fs.hi) / 2
+    let centred = false
+    if (fs.hi - fs.lo >= width && Math.abs(at - mid) < Math.max(0.08, 10 * this.u)) { at = mid; centred = true }
     if (clash(at)) {
       // nearest free spot either side
       const cands = busy.flatMap(([a, b]) => [a - width / 2, b + width / 2]).filter((v) => v >= lo && v <= hi && !clash(v))
-      if (!cands.length) return { wall: hit.w, at, w: width, blocked: true }
+      if (!cands.length) return { wall: hit.w, at, w: width, blocked: true, centred: false }
       at = cands.sort((m, n) => Math.abs(m - hit.s) - Math.abs(n - hit.s))[0]
+      centred = false
     }
-    return { wall: hit.w, at, w: width, blocked: false }
+    return { wall: hit.w, at, w: width, blocked: false, centred }
   }
 
   private drawOpeningGhost(q: Pt, kind: 'door' | 'window') {
     const pl = this.placeOpening(q, kind)
     if (!pl) { this.draft.innerHTML = ''; return }
     const a = pointAt(pl.wall, pl.at - pl.w / 2), b = pointAt(pl.wall, pl.at + pl.w / 2)
-    this.draft.innerHTML = `<line class="op ghost ${kind}${pl.blocked ? ' blocked' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(pl.wall.t + 4 * this.u, 7 * this.u)}"/>` + this.measureSvg(a, b)
+    this.draft.innerHTML = `<line class="op ghost ${kind}${pl.blocked ? ' blocked' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${Math.max(pl.wall.t + 4 * this.u, 7 * this.u)}"/>` +
+      this.measureSvg(a, b, `${pl.w.toFixed(2)} m${pl.centred ? ' · centred' : ''}`) + (pl.blocked ? '' : this.gapTags(pl.wall, pl.at, pl.w))
+  }
+
+  /** The clear distance either side of an opening, to the next wall face or opening, as small tags under the wall. */
+  private gapTags(w: Wall, at: number, width: number, skip?: string) {
+    const fs = freeStretch(w, at, this.lv.walls, skip)
+    const L = len(w) || 1
+    const nx = -(w.b.y - w.a.y) / L, ny = (w.b.x - w.a.x) / L
+    const off = w.t / 2 + 16 * this.u
+    const tag = (s0: number, s1: number) => {
+      if (s1 - s0 < 0.005) return ''
+      const p0 = pointAt(w, s0), p1 = pointAt(w, s1)
+      const sh = (p: Pt) => ({ x: p.x + nx * off, y: p.y + ny * off })
+      const q0 = sh(p0), q1 = sh(p1)
+      return `<line class="gap-line" x1="${q0.x}" y1="${q0.y}" x2="${q1.x}" y2="${q1.y}" stroke-width="${1.2 * this.u}"/>` + this.measureSvg({ x: q0.x, y: q0.y + 12 * this.u }, { x: q1.x, y: q1.y + 12 * this.u }, `${(s1 - s0).toFixed(2)}`)
+    }
+    return tag(fs.lo, at - width / 2) + tag(at + width / 2, fs.hi)
+  }
+
+  /** fine pointer: a keyboard is likely, so typed lengths are offered */
+  static keys = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches
+
+  private typedLength() {
+    const v = parseFloat(this.typed)
+    return this.typed && isFinite(v) && v > 0 ? v : null
+  }
+
+  /** The point `d` metres from `a` towards `toward` (to the right if `toward` is on top of `a`). */
+  private along(a: Pt, toward: Pt, d: number): Pt {
+    const L = Math.hypot(toward.x - a.x, toward.y - a.y)
+    const ux = L > 1e-6 ? (toward.x - a.x) / L : 1, uy = L > 1e-6 ? (toward.y - a.y) / L : 0
+    return { x: a.x + ux * d, y: a.y + uy * d }
+  }
+
+  /**
+   * Keys the plan handles itself. While drawing a run of walls: digits, "." and
+   * Backspace type an exact length, Enter places it (or ends the run when nothing
+   * is typed), Esc clears it. Returns true when the key was used.
+   */
+  keyInput(e: KeyboardEvent): boolean {
+    if (this.tool !== 'wall' || !this.chainLast) return false
+    const redraw = () => { if (this.lastQ) this.drawWallDraft(this.lastQ, this.lastFree) }
+    if (/^[0-9]$/.test(e.key) || ((e.key === '.' || e.key === ',') && !this.typed.includes('.'))) {
+      if (this.typed.length < 7) this.typed += e.key === ',' ? '.' : e.key
+      redraw()
+      return true
+    }
+    if (e.key === 'Backspace' && this.typed) { this.typed = this.typed.slice(0, -1); redraw(); return true }
+    if (e.key === 'Escape' && this.typed) { this.typed = ''; redraw(); return true }
+    if (e.key === 'Enter') {
+      const d = this.typedLength()
+      this.typed = ''
+      if (d === null || d < 0.05) {
+        // Enter with nothing typed ends the run, like a double-click
+        this.chainStart = this.chainLast = null
+        this.draft.innerHTML = ''
+        return true
+      }
+      const from = this.chainLast
+      const dirTo = this.ortho(from, this.snap(this.lastQ ?? { x: from.x + 1, y: from.y }).p, this.lastFree)
+      const b = this.along(from, dirTo, d)
+      const closes = this.chainStart && Math.hypot(b.x - this.chainStart.x, b.y - this.chainStart.y) < 0.02
+      this.addWall(from, closes ? { ...this.chainStart! } : b)
+      this.chainLast = closes ? null : b
+      if (closes) this.chainStart = null
+      redraw()
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Arrow keys: move the selected wall across itself (joined walls stretch with it),
+   * slide the selected door or window along its wall, or move the selected name.
+   * One undo step per burst of presses.
+   */
+  nudge(dx: number, dy: number): boolean {
+    const s = this.sel
+    if (!s || !this.p) return false
+    let label = ''
+    if (s.kind === 'wall') {
+      const w = this.wall(s.id)
+      if (!w) return false
+      const L = len(w) || 1
+      const nx = -(w.b.y - w.a.y) / L, ny = (w.b.x - w.a.x) / L
+      const off = dx * nx + dy * ny
+      if (Math.abs(off) < 1e-6) return false
+      const linked = this.joinedEnds(w)
+      w.a = { x: w.a.x + nx * off, y: w.a.y + ny * off }
+      w.b = { x: w.b.x + nx * off, y: w.b.y + ny * off }
+      for (const l of linked) l.w[l.end] = { x: l.w[l.end].x + nx * off, y: l.w[l.end].y + ny * off }
+      label = 'Move wall'
+    } else if (s.kind === 'opening') {
+      const w = this.wall(s.wallId)
+      const o = w?.openings.find((x) => x.id === s.id)
+      if (!w || !o) return false
+      const L = len(w) || 1
+      const along = (dx * (w.b.x - w.a.x) + dy * (w.b.y - w.a.y)) / L
+      if (Math.abs(along) < 1e-6) return false
+      o.at = Math.max(o.w / 2, Math.min(L - o.w / 2, o.at + along))
+      label = 'Move opening'
+    } else if (s.kind === 'label') {
+      const l = this.lv.labels.find((x) => x.id === s.id)
+      if (!l) return false
+      l.p = { x: l.p.x + dx, y: l.p.y + dy }
+      label = 'Move name'
+    } else return false
+    this.onChange('live')
+    clearTimeout(this.nudgeTimer)
+    this.nudgeTimer = window.setTimeout(() => this.onChange('commit', label), 450)
+    return true
   }
 
   /** walls run in 15° steps (so across, down and 45° are easy); Shift draws at any angle */
@@ -836,6 +1004,24 @@ export class Editor {
 
   /** short message for the status line */
   onHint: (text: string) => void = () => {}
+
+  /** The tape's far end: snapped to walls, and to 15° steps with Shift. */
+  private tapeEnd(a: Pt, q: Pt, steps: boolean) {
+    const p = this.snap(q).p
+    return steps ? this.ortho(a, p, false) : p
+  }
+
+  /** Tape measure: a dashed line with its length, and its run across and down when it is slanted. */
+  private drawTape(a: Pt, b: Pt) {
+    const sw = this.u
+    const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y)
+    const m = Math.hypot(dx, dy)
+    const slanted = dx > 0.02 && dy > 0.02
+    const text = `${m.toFixed(2)} m${slanted ? ` · ↔ ${dx.toFixed(2)} · ↕ ${dy.toFixed(2)}` : ''}`
+    this.draft.innerHTML = `<line class="tape" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${2 * sw}"/>` +
+      `<circle class="tape-end" cx="${a.x}" cy="${a.y}" r="${4 * sw}" stroke-width="${1.2 * sw}"/><circle class="tape-end" cx="${b.x}" cy="${b.y}" r="${4 * sw}" stroke-width="${1.2 * sw}"/>` +
+      (m > 0.01 ? this.measureSvg(a, b, text) : '')
+  }
 
   private drawScale(a: Pt, b: Pt) {
     const sw = this.u

@@ -4,6 +4,8 @@ import { BUILDS, OUTFITS, SKIN_TONES, defaultLook, type Look } from '../people'
 import { SLOTS, collisions, shapeTerrain, type EnvLine, type EnvObject, type Environment, type Neighbour, type PlantingZone } from '../model'
 import { ROOF_STYLES, type RoofStyle } from '../../roof'
 import type { EnvPick } from '../../viewer'
+
+const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 import { ColorInput, Field, NameInput, Num, Range, Seg, Toggle, deg, rad, type StudioApi } from './common'
 
 interface Props {
@@ -63,7 +65,13 @@ function ObjectPanel({ o, edit }: { o: EnvObject; edit: (l: string, f: () => voi
         <Field label="Y"><Num value={o.y} suffix="m" onChange={(v) => edit(`Move ${o.name}`, () => { o.y = v })} /></Field>
       </div>
       <div className="es-row2">
-        <Field label="Rotation"><Num value={deg(o.rot)} digits={0} step={5} suffix="°" onChange={(v) => edit(`Rotate ${o.name}`, () => { o.rot = rad(v) })} /></Field>
+        <Field label="Rotation">
+          <span className="es-turn">
+            <Num value={deg(o.rot)} digits={0} step={5} suffix="°" onChange={(v) => edit(`Rotate ${o.name}`, () => { o.rot = rad(v) })} />
+            <button type="button" title="Turn 90° left" aria-label="Turn 90 degrees left" onClick={() => edit(`Rotate ${o.name}`, () => { o.rot += Math.PI / 2 })}>↺</button>
+            <button type="button" title="Turn 90° right" aria-label="Turn 90 degrees right" onClick={() => edit(`Rotate ${o.name}`, () => { o.rot -= Math.PI / 2 })}>↻</button>
+          </span>
+        </Field>
         <Field label="Above ground" hint={person ? 'Stand on a terrace or step' : undefined}><Num value={o.lift} min={0} max={20} suffix="m" onChange={(v) => edit(`Raise ${o.name}`, () => { o.lift = v })} /></Field>
       </div>
       {person ? (
@@ -143,6 +151,12 @@ function LinePanel({ l, edit }: { l: EnvLine; edit: (l: string, f: () => void) =
           {t.materials.map((m) => <button key={m} type="button" title={MATERIALS[m]?.name ?? m} aria-label={MATERIALS[m]?.name ?? m} className={l.material === m ? 'on' : ''} style={{ background: MATERIALS[m]?.colour }} onClick={() => edit('Change material', () => { l.material = m })} />)}
         </div>
       </Field>
+      {!l.locked && <p className="es-hint">Drag the white points to reshape it. The yellow dots between them add a point; {touch ? 'double-tap' : 'click'} a white point{touch ? '' : ' and press Delete'} to remove it. The red square moves the whole {t.name.toLowerCase()}.</p>}
+      <button type="button" className="es-link" onClick={() => edit(`Turn ${l.name}`, () => {
+        // a quarter turn about its middle
+        const cx = l.points.reduce((a, q) => a + q.x, 0) / l.points.length, cy = l.points.reduce((a, q) => a + q.y, 0) / l.points.length
+        l.points = l.points.map((q) => ({ x: cx - (q.y - cy), y: cy + (q.x - cx) }))
+      })}>Turn it 90°</button>
       {l.points.length > 2 && <button type="button" className="es-link" onClick={() => edit('Remove last point', () => { l.points = l.points.slice(0, -1) })}>Remove the last point</button>}
       <Toggle on={l.visible} onChange={(v) => edit(v ? 'Show' : 'Hide', () => { l.visible = v })}>Visible</Toggle>
     </>
@@ -173,6 +187,7 @@ function ZonePanel({ z, edit }: { z: PlantingZone; edit: (l: string, f: () => vo
         <Field label="Y"><Num value={z.y} suffix="m" onChange={(v) => edit('Move zone', () => { z.y = v })} /></Field>
         <Field label="Turn"><Num value={deg(z.rot)} digits={0} step={15} suffix="°" onChange={(v) => edit('Rotate zone', () => { z.rot = rad(v) })} /></Field>
       </div>
+      {!z.locked && <p className="es-hint">Drag the red square to move the zone and the blue diamond to resize it.</p>}
       <Toggle on={z.visible} onChange={(v) => edit(v ? 'Show' : 'Hide', () => { z.visible = v })}>Visible</Toggle>
     </>
   )

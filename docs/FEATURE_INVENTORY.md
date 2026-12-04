@@ -285,3 +285,39 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 
 ### F37. Save, restore, autosave, export with surroundings
 - **Status:** ✅ verified (project file holds the environment; reopening gives the same; autosave survives a reload; GLB has the building, surroundings and skinned people). The building's walls, openings, labels and 3D geometry are checked unchanged after all environment edits.
+
+## Tool refinements (added 3 December 2026)
+
+### F50. Reading: lettering, outline and metric scale
+- **Files:** `textmask.ts` (paint text out, read again), `labels.ts` (`interpret` with the building outline, `dimMetres`, areas, `scaleFromText`, `dropTextWalls`, `dropOutsideHairlines`), `detect.ts` (`keepConnected` drops far-off groups), `io.ts` (turned PDF text), `pipeline.ts` (entrance by the foyer).
+- **Status:** ✅ verified (unit tests; villa sheets in the regression plan; `regression.py` unchanged at 32/33).
+
+### F51. Wall tool: typed lengths and angle
+- **Files:** `editor.ts` (`keyInput`, `drawWallDraft`), `main.ts` (keys).
+- **Status:** ✅ verified (`tools.py`). Keyboard only; on touch screens the tag shows length and angle without the typing hint.
+
+### F52. Nudge with the arrow keys
+- **Files:** `editor.ts` (`nudge`), `main.ts`.
+- **Status:** ✅ verified (`tools.py`). Walls move across themselves only; doors and windows slide along their wall; names move freely.
+
+### F53. Door and window gaps
+- **Files:** `geometry.ts` (`endInset`, `freeStretch`, `endNames`), `editor.ts` (`gapTags`, centre snap), `main.ts` (Gap fields, Centre in its gap).
+- **Status:** ✅ verified (`tools.py`).
+
+### F54. Tape measure
+- **Files:** `editor.ts` (tool `tape`), `main.ts` (tool list, key M).
+- **Status:** ✅ verified (`tools.py`).
+
+### F55. Studio snapping and handles
+- **Files:** `viewer.ts` (`setSnap`, `setHandles`, handle dragging), `env/handles.ts`, `env/ui/Studio.tsx`, `env/ui/Inspector.tsx`.
+- **Status:** ✅ verified (`environment.py`, `handles.test.ts`). Neighbouring houses still use fields only (E2).
+
+### F56. Storage racks (model-file assets)
+- **Files:** `env/assets/storage-racks.glb` (from the owner's `Storage_racks.fbx`), `env/files.ts` (load once, share, placeholder), `env/catalog.ts` (Storage tab, five racks, finishes), `env/builders.ts` (`makeFileObject`), `env/scene.ts` (rebuild on load), `env/thumbs.ts`, `viewer.ts` (solid in walk mode), `env/ui/Studio.tsx` (placed square).
+- **Status:** ✅ verified (`racks.test.ts`, `tests/e2e/furniture.py`).
+
+### F57. Interior furniture
+- **Files:** `env/interior.ts` (38 pieces built in code, merged per material), `env/catalog.ts` (Interior tab, finishes, `walkable`), `env/builders.ts` (`partsOf` hook), `viewer.ts` (solids; `syncAutoFurniture` hides a room's automatic furniture when real furniture is placed in it).
+- **Status:** ✅ verified (`interior.test.ts` builds every piece in every finish and checks its size; `tests/e2e/furniture.py` 21/21).
+- **Limits:** placed on the ground floor (upper floors need a lift value); the automatic room furniture is still simple shapes.
+

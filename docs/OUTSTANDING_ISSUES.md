@@ -1,7 +1,7 @@
 # Ramani 3D — Outstanding Issues
 
 Known problems and gaps that are not fixed yet. Updated at the end of each phase.
-**Last updated:** 2 December 2026, Environment Studio.
+**Last updated:** 4 December 2026, interior furniture and storage racks.
 
 Severity: **High** — wrong result a person will likely meet; **Medium** — wrong result in some plans, or a missing safeguard; **Low** — rough edge.
 
@@ -10,10 +10,12 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | # | Issue | Severity | Evidence | Planned |
 |---|---|---|---|---|
 | R1 | **Scanned or photographed plans read badly.** Stray thick strokes (furniture, hatching, text) become walls, and no labels are read. | High | e2e check 30 fails: the scan-like JPG gives 64 walls, 0 labels. | Phase 3 (reading): stroke filtering, and the Claude path with approve-before-apply once re-enabled with consent. |
-| R2 | Dimensions written in metres ("7.00") aren't used for the scale; only millimetre integers and "A × B m" room sizes are. | Medium | Demo plan scale falls back to the wall-thickness estimate. | Phase 3. |
-| R3 | Rotated text (vertical dimensions, rotated room names) isn't read. | Medium | Code read (`labels.ts`, `ocr.ts`). | Phase 3. |
+| R3 | Rotated text is read from PDF text layers, but text recognition on images still reads only level text. | Low | `ocr.ts`. | Phase 3. |
 | R4 | OCR finds only some room names on raster plans (3 of 8 on the demo PNG). PDF text layers read fully (13 of 13 on A-101). | Medium | e2e "Upload PNG" detail: 3 labels. | Phase 3. |
 | R5 | On A-101 the linen-cupboard door is missed. | Low | Manual run on the client PDF. | Phase 3. |
+| R6 | Open-plan spaces with wide openings (living + family + foyer) read as one room, named after the main two. Their area is the sum. | Medium | Mbweni villa ground floor: "Living Room + Family Room 302 m²". | Phase 3: split a space at the dashed line between its names. |
+| R7 | Room areas come out 3–6 % under the clear floor area (the room grid is coarse beside thick-inked walls). Written areas on drawings run to wall centres, so they read 15–20 % above ours. | Low | Villa: Bedroom 1 27.3 m² measured vs 28.8 m² clear, 33.0 m² written. | Phase 3. |
+| R8 | About four extra doors on the villa plans (stair treads and the loggia columns' gaps). | Low | Villa ground floor: 22 doors found, about 19 real. | Phase 3. |
 
 ## Editing and model
 
@@ -21,7 +23,7 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 |---|---|---|---|---|
 | M1 | 3D is view-only: no selection or editing in 3D. | High (brief's first priority) | — | Phase 1, steps 2–4. |
 | M2 | Unnamed rooms have positional ids that change when walls change. Named rooms are stable (`room-<labelId>`). | Medium | `rooms.ts`. | Phase 1 (stored rooms, when something references them). |
-| M3 | Furniture is generated on each rebuild, not stored, so it can't be moved or kept. `level.objects[]` exists but is empty. | Medium | `viewer.ts`. | Phase 1, step 4. |
+| M3 | The 3D view's automatic room furniture is still generated on each rebuild as simple shapes and can't be moved. Real furniture can now be placed, moved and saved from the Environment Studio's Interior tab, and the automatic set steps aside in those rooms. | Low | `viewer.ts`. | Phase 1, step 4: seed rooms with real pieces instead of shapes. |
 | M4 | Every change rebuilds the whole 3D scene (6–24 ms on a house; will grow with furniture). | Low today | Measured in the audit. | Phase 1, step 6. |
 | M5 | Only one autosave slot; no project list or versions. | Medium | `storage.ts`. | Phase 6 (projects dashboard). |
 | M6 | `main.ts` is about 1,000 lines of hand-built UI. | Medium (maintainability) | — | Phase 1, step 1 (React shell). |
@@ -31,12 +33,16 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | # | Issue | Severity | Evidence | Planned |
 |---|---|---|---|---|
 | E1 | The built-in people are made in code: clearly 3D and animated, but stylised. The plan is to swap in Quaternius' CC0 "Universal Base Characters" + "Universal Animation Library" once the zips are attached (the workspace can't download them). The catalogue has a `file` field for this; the GLB loader and bone-name mapping are written when the files arrive. | Medium | Screenshots in this session. | When the files are attached. |
-| E2 | The move/rotate/resize handles work on placed objects and people only. Roads, walls, zones and neighbours are edited with fields; a road's points can't be dragged (only the last point removed). | Medium | `viewer.ts` select(). | Phase 1 (3D selection for everything). |
+| E2 | Neighbouring houses are still moved with fields only (distance, slide, rotation), not with handles. Lines and planting zones now have drag handles; objects have the move/rotate/resize gizmo. | Low | `viewer.ts` select(). | Phase 1 (3D selection for everything). |
 | E3 | Seated people don't snap to the nearest bench or chair; they sit at 45 cm where they are placed. | Low | Presets place them on seats. | Later. |
 | E4 | Frame rate was only measured under software rendering (2–4 fps for a full preset). Not yet measured on a real GPU or a low-end phone. Low quality turns off grass and animation for weak devices. | Medium | e2e readout. | Measure on real devices. |
 | E5 | GLB export: people go out in their current pose without animations, and the terrain in its base colour (the painted blend is a custom shader). | Low | `scene.ts` exportPrep. | Bake the ground to a texture on export. |
 | E6 | Saved custom presets live in this browser (localStorage), not in the project file. | Low | `presets.ts`. | Move to IndexedDB / project with the projects dashboard. |
 | E7 | Neighbouring houses are simple massing models by design (secondary), with no interiors. | Low | — | — |
+| E8 | The storage racks come from a model file the project owner supplied (`Storage_racks.fbx`, a Blender 3.2 export). Its original source and licence aren't recorded; confirm them before a public release. The file had no textures, so the racks use the app's plain finishes. | Medium (licence) | `catalog.ts` source/licence fields. | Owner to confirm. |
+| E9 | Racks are one piece each: shelves can't be moved or counted, and nothing can be put on them. | Low | — | Later, if needed. |
+| E10 | Furniture is placed on the ground floor. On an upper floor it needs its *Above ground* value set by hand to the floor height, and the automatic furniture there doesn't step aside. | Medium | `scene.ts` groundAt. | With multi-storey selection. |
+| E11 | The Studio still frames the whole plot: to furnish a room you zoom in, and with the roof on (the default) the inside is hidden. Choose Roof: none in the 3D view first. | Low | — | A "look inside" view in the Studio. |
 
 ## Platform and verification
 
@@ -47,6 +53,13 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | P3 | Phone layouts are tested on emulated touch devices (`tests/e2e/phone.py`); pinch zoom and the walk pad's movement, and real iPhone Safari / Android Chrome, are still checked by hand. | Low | Regression plan. | Try on real phones. |
 | P4 | No performance budget test; numbers are from one measurement. | Low | Regression plan §4 (N). | Phase 1. |
 | P5 | The PDF reader chunk is about 500 KB gzipped (loaded only when a PDF is opened). | Low | Build output. | Watch; consider a lighter text-only path in Phase 3. |
+
+## Closed in the tool refinements (3 December 2026)
+
+- R2: metre dimensions ("33.00") and written room areas ("33.0 m²") now set the scale, cross-checked against each other.
+- R3 (PDF part): turned text in PDFs gets the right box, so a name written up a narrow passage lands in it.
+- Title blocks and big lettering no longer turn into walls with doors between the letters.
+- E2 (lines and zones): roads, paths, walls, fences, hedges and planting zones have drag handles.
 
 ## Closed in Phase 0
 

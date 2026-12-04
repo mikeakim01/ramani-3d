@@ -2,7 +2,8 @@ import { serverReadPlan, serverRefinePlan, aiErrorText, type PlanSpec } from './
 import { dataUrlToBlob } from './io'
 import { learnPlan } from './learn'
 import { readText, type TextBox } from './ocr'
-import { interpret, scaleFromText } from './labels'
+import { maskBoxes, maskText, wallsTouchText } from './textmask'
+import { buildingBox, dropOutsideHairlines, dropTextWalls, interpret, scaleFromText } from './labels'
 import { buildMatchRef, overlayImage, scoreCandidate, type MatchRef, type MatchScore } from './match'
 import { exteriorDoors, findRooms, planOfPx } from './rooms'
 import { DEFAULTS, len, uid, type Project, type Wall } from './types'
@@ -75,7 +76,7 @@ export async function runPipeline(
   emit()
   await tick()
   const ref = buildMatchRef(src)
-  const learned = learnPlan(src, base)
+  let learned = learnPlan(src, base)
   const ts = learned.walls.map((w) => w.t).sort((a, b) => a - b)
   const wallT = ts.length ? ts[Math.floor(ts.length / 2)] : DEFAULTS.wallT / (opt.demo ? base.scale : learned.scaleGuess)
   let project: Project = { ...base, walls: learned.walls, entrance: null }
@@ -90,6 +91,7 @@ export async function runPipeline(
   emit()
 
   // ---- 1. labels: PDF text layer, else on-device OCR
+  let readTexts: TextBox[] = []
   const lab = at('labels')
   if (opt.demo) {
     lab.state = 'skip'
@@ -106,7 +108,26 @@ export async function runPipeline(
         source = 'text recognition'
       }
       if (signal.aborted) throw { code: 'cancelled' }
-      const read = interpret(texts)
+      // lettering read as walls (a title in heavy type) goes; the readings tried later are cleaned the same way
+      readTexts = texts
+      const boxes = maskBoxes(texts, project.walls)
+      if (boxes.length && wallsTouchText(project.walls, boxes)) {
+        lab.note = 'Reading the walls again without the lettering'
+        emit()
+        await tick()
+        const again = learnPlan(maskText(src, boxes), { ...base, scale: project.scale, scaleNote: project.scaleNote })
+        if (again.walls.length >= 4) {
+          learned = again
+          project = { ...project, walls: again.walls }
+          pixel.project = { ...pixel.project, walls: again.walls }
+        }
+      }
+      const kept = dropOutsideHairlines(dropTextWalls(project.walls, texts))
+      if (kept.length >= 4 && kept.length < project.walls.length) {
+        project = { ...project, walls: kept }
+        pixel.project = { ...pixel.project, walls: kept }
+      }
+      const read = interpret(texts, { inside: buildingBox(project) })
       if (read.labels.length) project = { ...project, labels: read.labels }
       const sc = scaleFromText(read, project, findRooms(planOfPx(project)), project.scale)
       if (sc) {
@@ -136,7 +157,8 @@ export async function runPipeline(
   let bestPixel = pixel
   for (const v of learned.variants) {
     if (v.walls === learned.walls) continue
-    const pr: Project = { ...project, walls: v.walls }
+    const vw = readTexts.length ? dropOutsideHairlines(dropTextWalls(v.walls, readTexts)) : v.walls
+    const pr: Project = { ...project, walls: vw.length >= 4 ? vw : v.walls }
     const m = scoreCandidate(ref, pr)
     if (m.score > bestPixel.match.score + 0.01) bestPixel = { key: 'pixel', project: pr, spec: null, match: m }
   }
@@ -237,7 +259,15 @@ export async function runPipeline(
   let out = best.project
   if (!out.entrance || !out.walls.some((w) => w.id === out.entrance!.wallId)) {
     const doors = exteriorDoors(planOfPx(out))
-    const d = [...doors].sort((a, b) => b.width - a.width || b.c.y - a.c.y)[0]
+    // the main door opens into a foyer, entry or hall when the plan names one; else the widest
+    // (an open-plan foyer shares its room with the living room, so go by the nearest foyer name, within 10 m)
+    const entries = out.labels.filter((l) => ENTRY.test(l.name))
+    const reach = 10 / (out.scale || 0.02)
+    const score = (d: (typeof doors)[number]) => {
+      const near = Math.min(Infinity, ...entries.map((l) => Math.hypot(l.p.x - d.c.x, l.p.y - d.c.y)))
+      return (near < reach ? 1e6 * (1 - near / reach) : 0) + d.width
+    }
+    const d = [...doors].sort((a, b) => score(b) - score(a) || b.c.y - a.c.y)[0]
     out = { ...out, entrance: d ? { wallId: d.wallId, openingId: d.openingId } : null }
   }
   hooks.stage('Building the 3D model')
@@ -248,6 +278,7 @@ export async function runPipeline(
 
 // ---------------------------------------------------------------------------
 
+const ENTRY = /\b(foyer|entry|entrance|lobby|hall|vestibule|reception|ukumbi)\b/i
 const pct = (v: number) => `${Math.round(v * 100)}%`
 const tick = () => new Promise((r) => setTimeout(r, 30))
 

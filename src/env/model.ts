@@ -14,7 +14,7 @@ export type TimeOfDay = 'morning' | 'midday' | 'afternoon' | 'sunset' | 'night'
 export type Quality = 'low' | 'medium' | 'high'
 export type Slot = 'left' | 'right' | 'behind'
 export type LineKind = 'road' | 'driveway' | 'path' | 'wall' | 'fence' | 'hedge'
-export type EnvCategory = 'person' | 'tree' | 'plant' | 'outdoor' | 'light'
+export type EnvCategory = 'person' | 'tree' | 'plant' | 'outdoor' | 'light' | 'furniture'
 
 export const TIMES: { id: TimeOfDay; label: string }[] = [
   { id: 'morning', label: 'Morning' },

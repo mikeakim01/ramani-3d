@@ -67,3 +67,38 @@ export const inRoom = (r: Pick<Room, 'rects'>, p: Pt) =>
 /** the first room containing p, optionally skipping some */
 export const roomAt = <R extends Pick<Room, 'rects'>>(rooms: R[], p: Pt, skip?: (r: R) => boolean) =>
   rooms.find((r) => !skip?.(r) && inRoom(r, p))
+
+/** Half the thickness of a wall that this wall's end runs into (its inner face), or 0 at a free end. */
+export function endInset(w: Wall, end: 'a' | 'b', walls: Wall[]): number {
+  let r = 0
+  for (const o of walls) {
+    if (o === w || o.id === w.id) continue
+    const pr = projectOnSeg(w[end], o.a, o.b)
+    if (pr.d <= Math.max(w.t, o.t) * 0.75 + 0.02) r = Math.max(r, o.t / 2)
+  }
+  return r
+}
+
+/**
+ * The clear stretch of wall around position `at` (metres from w.a) that an opening
+ * can use: from the face of the wall at each end, or the next opening, whichever is nearer.
+ * `skip` leaves one opening out (the one being placed or moved).
+ */
+export function freeStretch(w: Wall, at: number, walls: Wall[], skip?: string): { lo: number; hi: number } {
+  const L = len(w)
+  let lo = endInset(w, 'a', walls), hi = L - endInset(w, 'b', walls)
+  for (const o of w.openings) {
+    if (o.id === skip) continue
+    const o0 = o.at - o.w / 2, o1 = o.at + o.w / 2
+    if (o1 <= at && o1 > lo) lo = o1
+    if (o0 >= at && o0 < hi) hi = o0
+  }
+  return { lo, hi }
+}
+
+/** Screen words for a wall's two ends: left/right for walls that run across, top/bottom for walls that run down. */
+export function endNames(w: Wall): { a: string; b: string } {
+  const across = Math.abs(w.b.x - w.a.x) >= Math.abs(w.b.y - w.a.y)
+  if (across) return w.a.x <= w.b.x ? { a: 'left', b: 'right' } : { a: 'right', b: 'left' }
+  return w.a.y <= w.b.y ? { a: 'top', b: 'bottom' } : { a: 'bottom', b: 'top' }
+}

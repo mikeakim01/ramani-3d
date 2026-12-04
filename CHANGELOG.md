@@ -3,7 +3,49 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
-## Unreleased — Phones and touch screens (2 December 2026)
+## Unreleased — Interior furniture and storage racks (4 December 2026)
+
+### Added
+- **Interior furniture** in the Environment Studio, in a new *Interior* tab: 38 pieces built in code (MIT, nothing downloaded), each with finishes to choose from.
+  - Living room: 3- and 2-seat sofas, corner sofa, armchair, coffee table, side table, TV unit with TV, bookcase, floor lamp, rug.
+  - Dining: 6- and 4-seat dining sets, dining chair, bar stool.
+  - Bedroom: king, double and single beds, bunk bed, bedside table with lamp, 2- and 3-door wardrobes, dresser with mirror, baby cot.
+  - Kitchen: base units, sink unit, wall cabinets (hang at 1.45 m), cooker with oven, fridge-freezer, island with stools.
+  - Bathroom: toilet, basin with vanity and mirror, shower enclosure, bathtub.
+  - Office, laundry and garage: desk with monitor, office chair, washing machine, workbench with pegboard, car.
+  - Finishes: seven fabrics and leathers, oak, walnut, teak, white/grey/sage/black lacquer, brushed steel, five rug colours, five car paints.
+  - Lamps glow at dusk like the garden lights. Furniture is solid in walk mode, except rugs and wall cabinets.
+- In any room where furniture has been placed, the 3D view's automatic furniture (the simple shapes it adds by room type) steps aside, so the two never overlap. Hiding the surroundings brings it back.
+- **Storage racks** in the Environment Studio, in a new *Storage* tab: heavy-duty 5-tier shelf, slim 5-tier shelf, shelf unit with back panel, rack with top rail, and a double-sided shop shelf. They come from the `Storage_racks.fbx` model you supplied: converted to one 131 KB GLB, in metres, each rack squared up, centred, standing on the ground, with its open front facing forward.
+- Racks can be placed in the garden or inside the house (they stand on the ground floor), moved, turned and resized like any object, and come in eight finishes: grey steel, galvanised, black, white, blue, green and orange enamel, and teak. They're placed square to the house, front towards it. In walk mode they're solid.
+- Model-file assets in general (`src/env/files.ts`): a file loads on first use and is shared by every copy; until it arrives a faint box of the right size stands in. Thumbnails wait for the file. The 3D file (GLB) export and project files include them.
+- Tests: `src/__tests__/interior.test.ts` (4: every piece builds in every finish at its listed size), `src/__tests__/racks.test.ts` (3), and `tests/e2e/furniture.py` (21 checks, interior and racks).
+
+## Tool refinements (3 December 2026)
+
+### Changed
+- **Reading plans**
+  - Lettering is painted out before the walls are read again, so a title block or a heading in heavy type no longer turns into a wall with "doors" between its letters. On the Mbweni villa ground floor this took 49 walls / 41 doors down to 30 / 22 (about 19 real) from the PDF, and 45 / 36 to 28 / 19 from a PNG of it.
+  - Hairline strokes outside the building (arrows, a line into the title strip) and groups of strokes well away from the building (sheet borders, key plans) are dropped.
+  - Any short name inside the building is a room, even one the word list doesn't know ("Covered Loggia", "Cinema Room"). Text outside the building ("Garden · Pool side", the project title) is never a room. Stair notes ("20 risers"), voids, "double height" and "open above" are never rooms.
+  - The scale is read from metre dimensions ("33.00 × 22.00") as well as millimetres, and from written room areas ("33.0 m²"); the estimates are cross-checked and the best-supported one wins. The villa reads "from the 33.00 × 22.00 m overall dimensions, matches the 13 room areas".
+  - Turned text in PDFs (a name written up a narrow passage) gets the right position.
+  - The main entrance defaults to the door nearest a Foyer, Entry, Lobby or Hall label, else the widest outside door.
+- **Wall tool**: while drawing a run, type a length and press Enter for an exact wall in the direction of the pointer; Enter with nothing typed ends the run. The tag shows length and angle.
+- **Arrow keys** nudge the selected wall (5 cm, Shift 50 cm; walls joined to it stretch along), slide a door or window along its wall, or move a room name. One undo step per burst.
+- **Doors and windows**: placing or dragging one shows the clear gap on each side; it snaps to the middle of its gap. The details panel has *Gap left/right* (or top/bottom) fields and *Centre in its gap*.
+- **Tape measure** (M) in the Walls, Doors & windows and Rooms steps: click two points (or drag) to read a distance, with its run across and down when slanted. It never changes the scale.
+- **Environment Studio**
+  - *Snap* (Q): moves in 10 cm steps, turns in 15° steps, sizes in 5 % steps. On by default.
+  - Roads, paths, walls, fences and hedges get drag handles: white points to reshape, yellow dots between them to add a bend, a red square to move the whole line; click a point and press Delete to remove it. *Turn it 90°* in the panel.
+  - Planting zones get a red square to move them and a blue diamond to resize them.
+  - Objects get ↺ / ↻ quarter-turn buttons next to Rotation.
+
+### Added
+- `tests/e2e/tools.py` (19 checks): typed wall lengths, angle readout, nudging, door gaps and centring, tape measure.
+- 8 more Studio checks in `tests/e2e/environment.py` (handles, snapping); unit tests for dimension figures, areas, names inside the building, lettering walls, text masking and handles (63 in all).
+
+## Phones and touch screens (2 December 2026)
 
 ### Changed
 - **Edit steps on phones** work like an app: the plan fills the screen and the step panel is a bottom sheet with a handle. Drag it to small, half or full height; tap the handle to switch between half and full; touching the plan while the sheet is full brings the plan back; picking a wall, door or room opens the sheet to show its details. Back and Next are always on screen. At full height the plan's toolbars step aside.

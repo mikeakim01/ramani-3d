@@ -11,6 +11,8 @@ export const TABS: { id: LibraryTab; label: string }[] = [
   { id: 'plants', label: 'Plants' },
   { id: 'grass', label: 'Grass' },
   { id: 'outdoor', label: 'Outdoor' },
+  { id: 'interior', label: 'Interior' },
+  { id: 'storage', label: 'Storage' },
   { id: 'houses', label: 'Houses' },
   { id: 'ground', label: 'Ground' },
 ]
@@ -129,7 +131,9 @@ export function Library(p: LibraryProps) {
         )}
         {q.trim() && !items.length && !grounds.length && <p className="es-note">Nothing matches “{q}”.</p>}
       </div>
-      <p className="es-licence">All library items are made by Ramani 3D in code (MIT). No third-party models.</p>
+      <p className="es-licence">{tab === 'storage' && !q.trim()
+        ? 'Storage racks come from your own model file (Storage_racks.fbx). Everything else is made by Ramani 3D in code (MIT).'
+        : 'Library items are made by Ramani 3D in code (MIT), except the storage racks, from your own model file.'}</p>
     </aside>
   )
 }
