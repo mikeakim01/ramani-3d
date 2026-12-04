@@ -21,6 +21,7 @@
     "polygon-clipping": "^0.15.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.20",
     "tesseract.js": "^6.0.1",
     "three": "^0.170.0",
     "zustand": "^5.1.0"

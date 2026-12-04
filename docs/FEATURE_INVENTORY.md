@@ -350,3 +350,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Files:** `rules/rules.ts` (standards with sources, the plot, setbacks, coverage, plot ratio, room checks), `rules/panel.ts` (Site & rules panel), `editor.ts` (`flags`, `fitPlan`), `drawing/permit.ts` (site plan, location plan, cover data), `drawing/sheet.ts` (permit set: cover, numbering, 1:100 plans, 1:50 sections, council in the title block), `main.ts` (floor-bar button and badge, Drawings option), `model.ts` (`project.site`).
 - **Status:** ✅ verified (`rules.test.ts` 6; `tests/e2e/rules.py` 18/18; the permit set checked by eye on A2).
 
+### F64. Real prices: quotes, price sheets, price book, likely range
+- **Files:** `boq/quotes.ts` (request text, WhatsApp link, reading replies and amounts, matching descriptions in English and Swahili, CSV and Excel price sheets, the price book in localStorage), `boq/prices.ts` (sources, ages, uncertainty, Swahili names, kinds of supplier), `boq/boq.ts` (likely range, source shares, old prices), `boq/panel.ts` (Quotes tab, price book bar, review table), `boq/pdf.ts`.
+- **Status:** ✅ verified (`quotes.test.ts` 7; `tests/e2e/cost.py` 29/29 including an Excel price sheet in Swahili).
+

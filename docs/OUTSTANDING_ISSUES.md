@@ -70,7 +70,7 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 
 | # | Issue | Severity | Evidence | Planned |
 |---|---|---|---|---|
-| Q1 | About two thirds of the default prices are estimates marked "check with your supplier"; only cement, blocks, roofing sheets, aluminium windows, tiles, Y12 bars and day rates come from published 2026 figures. | Medium | `boq/prices.ts` basis notes. | Owner to supply a current supplier price list; NCC basic price lists when published for Dar es Salaam. |
+| Q1 | Default prices are still about half estimates; quotes, price sheets and the price book now replace them per firm, and the panel shows how much of the cost rests on estimates. The price book lives in one browser (not shared between devices or colleagues). | Low | `boq/prices.ts`, `boq/quotes.ts`. | A shared price book with a database (next step 5). |
 | Q2 | Foundations are strip footings on firm ground everywhere, with assumed reinforcement rates (kg/m³); no columns, lintels or beams over wide openings. A structural engineer's design will change these. | Medium | `boq/boq.ts`. | Footing and frame options. |
 | Q3 | Services are allowances per m² and per room, not measured; external works, septic tank, water tank and fence are left out. | Medium | — | Site items with the plot (section 4). |
 

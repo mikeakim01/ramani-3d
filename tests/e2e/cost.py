@@ -9,6 +9,7 @@ Opens the Cost panel on the demo house, checks the bill, changes a price and a r
 and the PDF (read with poppler). Exit code 1 if any check fails.
 """
 import csv, io, os, re, subprocess, sys, tempfile
+import openpyxl
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get('RAMANI_URL', 'http://localhost:4173/')
@@ -88,8 +89,63 @@ with sync_playwright() as p:
     text = subprocess.run(['pdftotext', '-layout', path, '-'], capture_output=True, text=True).stdout
     check('PDF: bill, collection and price list', all(s in text for s in ['BILL OF QUANTITIES', 'COLLECTION', 'PRICE LIST USED', 'SUBSTRUCTURE', 'Carried forward' if 'Carried forward' in text else 'TOTAL']) and f'{total(pg):,}' in text, '')
 
+    # ---------------- how sure, quotes, price sheets, the price book
+    check('Sureness: a likely range around the total', 'likely between' in pg.inner_text('#boqDlg .boq-sum').lower() and 'estimates' in pg.inner_text('#boqSure'))
+    pg.click('.boq-tabs button[data-tab="quotes"]'); pg.wait_for_timeout(300)
+    req = pg.input_value('#quoteText')
+    check('Quotes: a numbered request in Swahili and English for the hardware shop', req.startswith('Habari') and '1. Saruji' in req and 'Please reply' in req, req.splitlines()[3] if len(req.splitlines()) > 3 else req)
+    href = pg.get_attribute('#quoteWa', 'href')
+    check('Quotes: a WhatsApp link with the request', href.startswith('https://wa.me/?text=Habari'))
+    pg.click('.boq-chips button[data-shop="blocks"]'); pg.wait_for_timeout(200)
+    check('Quotes: the block yard gets only blocks', 'Tofali' in pg.input_value('#quoteText') and 'Saruji' not in pg.input_value('#quoteText'))
+    pg.click('.boq-chips button[data-shop="hardware"]'); pg.wait_for_timeout(200)
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
+    pg.click('#quoteCopy'); pg.wait_for_timeout(300)
+    lines = pg.evaluate('window.ramani.project.boq.request.lines')
+    check('Quotes: the request is kept with the project', len(lines) >= 3 and lines[0]['k'] == 'cement')
+    nbar = next(i for i, l in enumerate(lines) if l['k'] == 'rebar') + 1
+    pg.fill('#boqDlg input[name="supplier"]', 'Kariakoo Hardware')
+    pg.fill('#boqDlg textarea[name="reply"]', f'Habari, bei:\n1. 18,800\n{nbar}. Y12 26,000 kwa nondo\nAsante')
+    pg.click('#replyRead'); pg.wait_for_timeout(300)
+    rows = pg.locator('#quoteReview tbody tr, #quoteReview table > tr').count()
+    check('Quotes: the reply is read by its numbers', rows == 2, str(rows))
+    before = pg.evaluate('window.ramani.project.boq.prices.cement')
+    pg.click('#quoteApply'); pg.wait_for_timeout(400)
+    pr = pg.evaluate('window.ramani.project.boq')
+    check('Quotes: prices used, with supplier and date', pr['prices']['cement'] == 18800 and pr['priceInfo']['cement']['source'] == 'Kariakoo Hardware' and pr['priceInfo']['cement']['kind'] == 'quote', str(before))
+    check('Quotes: a 12 m Y12 bar becomes a price per kilo', pr['prices']['rebar'] == round(26000 / 10.66), str(pr['prices']['rebar']))
+    check('Sureness: part of the cost now priced from quotes', not re.search(r'Quotes and price sheets 0%', pg.inner_text('#boqSure')), pg.inner_text('#boqSure')[:80])
+    book = pg.evaluate("JSON.parse(localStorage.getItem('ramani.priceBook.v1') || '{}')")
+    check('Price book: the quote went into it', book.get('cement', {}).get('rate') == 18800)
+
+    # a price sheet in Excel
+    xl = os.path.join(tempfile.gettempdir(), 'ramani-prices.xlsx')
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append(['ORODHA YA BEI - ABC Tiles']); ws.append([])
+    ws.append(['Na.', 'Bidhaa', 'Kipimo', 'Bei (TSh)'])
+    ws.append([1, 'Vigae vya sakafu 60x60', 'm2', 31000]); ws.append([2, 'Wall tiles 30x60', 'm2', 27500]); ws.append([3, 'Gundi ya vigae', 'mfuko', 22000]); ws.append([4, 'Delivery', 'trip', 50000])
+    wb.save(xl)
+    pg.fill('#boqDlg input[name="sheetSupplier"]', 'ABC Tiles')
+    pg.set_input_files('#priceFile', xl); pg.wait_for_timeout(1200)
+    sel = pg.eval_on_selector_all('#quoteReview select', 'e => e.map(x => x.value)')
+    check('Price sheet (Excel): rows matched in Swahili and English', sel[:2] == ['floorTile', 'wallTile'] and sel[3] == '', str(sel))
+    pg.click('#quoteApply'); pg.wait_for_timeout(400)
+    info = pg.evaluate('window.ramani.project.boq.priceInfo.floorTile')
+    check('Price sheet: prices used as from a price sheet', info['kind'] == 'import' and info['source'] == 'ABC Tiles' and pg.evaluate('window.ramani.project.boq.prices.floorTile') == 31000)
+
+    # the price list shows where each came from
+    pg.click('.boq-tabs button[data-tab="prices"]'); pg.wait_for_timeout(300)
+    check('Prices: source and date shown', 'Quote: Kariakoo Hardware' in pg.inner_text('#boqDlg tr[data-price="cement"]') and '±' in pg.inner_text('#boqDlg .boq-prices thead'))
+
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
     check('Esc closes the panel', pg.locator('#boqDlg').count() == 0)
+
+    # a new project starts from the price book
+    pg.evaluate('window.ramani.project.boq = undefined')
+    pg.click('#cost'); pg.wait_for_selector('#boqDlg', timeout=10000); pg.wait_for_timeout(300)
+    b2 = pg.evaluate('window.ramani.project.boq')
+    check('Price book: a project without prices starts from it', b2 and b2['prices'].get('cement') == 18800 and b2['prices'].get('floorTile') == 31000 and 'price book' in pg.inner_text('#boqSure'))
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
     check('No page errors', not errs, '; '.join(errs[:3]))
     browser.close()
 

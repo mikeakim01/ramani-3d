@@ -128,6 +128,11 @@ export function boqPdf(p: Project, b: Boq, o: { client?: string; preparedBy?: st
   pg.pen(0.3).line({ x: C.rate - 20, y: y - 2.6 }, { x: W - M, y: y - 2.6 })
   y += 4
   pg.text({ x: C.desc, y }, `Gross floor area ${b.gfa.toFixed(1)} m²  ·  about TZS ${tzs(b.perM2)} per m²`, 2.4)
+  y += LINE + 1
+  pg.text({ x: C.desc, y }, `Likely between TZS ${tzs(b.range.low)} and TZS ${tzs(b.range.high)}`, 2.4, { bold: true })
+  y += LINE
+  const pc = (v: number) => `${Math.round(v * 100)}%`
+  pg.text({ x: C.desc, y }, `Priced from suppliers' quotes and price sheets ${pc(b.sources.quote)}, prices entered ${pc(b.sources.own)}, published figures ${pc(b.sources.published)}, estimates ${pc(b.sources.estimate)}.`, 2.1, { color: [0.3, 0.3, 0.3] })
   y += LINE * 2
   const words = wrap(pg, 'Not included: land, survey and permits, professional fees, site clearance and external works (fence, gate, paving, septic tank or soak pit, water tank), connection charges and loose furniture. Foundations are assumed as strip footings on firm ground; a structural engineer should confirm them, and the reinforcement, for this site.', 2.1, W - 2 * M - 13)
   words.forEach((l, i) => pg.text({ x: C.desc, y: y + i * 3.6 }, l, 2.1, { color: [0.3, 0.3, 0.3] }))
@@ -153,7 +158,8 @@ export function boqPdf(p: Project, b: Boq, o: { client?: string; preparedBy?: st
   y += LINE * 1.6
   const pr = pricesOf(o.settings?.prices)
   for (const it of PRICES) {
-    const basis = wrap(pg, it.basis, 1.8, 62)
+    const info = o.settings?.priceInfo?.[it.key]
+    const basis = wrap(pg, info ? `${info.kind === 'quote' ? 'Quote from' : info.kind === 'import' ? 'Price sheet:' : 'Entered by'} ${info.source}, ${info.date}` : o.settings?.prices?.[it.key] !== undefined ? 'Entered for this project' : it.basis, 1.8, 62)
     if (y + basis.length * 3 > pageEnd) { foot(); head('MATERIALS AND PRICES') }
     pg.text({ x: M, y }, wrap(pg, it.label, 2.1, 88)[0], 2.1)
     pg.text({ x: 128, y }, `${tzs(pr[it.key])} / ${it.unit}${pr[it.key] !== it.rate ? '*' : ''}`, 2.1, { align: 'right' })

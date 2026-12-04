@@ -3,6 +3,20 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Real prices: quotes, price sheets, a price book and a likely range (4 December 2026)
+
+### Added
+- **Quotes tab** in the Cost panel:
+  1. **Ask suppliers**: pick a kind of supplier (hardware, block yard, sand and aggregate, tiles and sanitary, aluminium windows, carpentry), tick the materials, and send a numbered request in Swahili and English with this project's quantities, on WhatsApp or copied for SMS or e-mail. The request is kept with the project.
+  2. **Read a reply**: paste the supplier's answer ("1. 18,500", "2) Y12 26,000 kwa nondo", "Tsh 45,000/=") with their name and the date; each line is read by its number. A 12 m bar's price becomes a price per kilo.
+  3. **A supplier's price sheet**: a CSV or Excel file (.xlsx); description, unit and price columns are found from the header (English or Swahili: bidhaa, kipimo, bei …) or guessed, and each row is matched to the price list by its words (saruji, tofali inchi 6, bati geji 28, kokoto, vigae, nondo, mlango wa chuma …).
+  - Every price read is shown with the current price and the change before it is used (changes over 60% highlighted, to catch a wrong unit); any match can be corrected or left out.
+- **Where each price came from**: quote, price sheet or typed in, with the supplier and date, shown in the price list and on the bill PDF; prices over three months old are marked.
+- **Price book** in this browser: prices from quotes and price sheets go into it (newer replaces older); "Save these prices to my price book" and "Use my price book here"; a project without prices of its own starts from it.
+- **How sure the total is**: a likely range (quotes ±5%, price sheets ±8%, typed-in ±10%, published figures ±15%, estimates ±30%, more for old prices) and the share of the work priced from quotes, typed-in prices, published figures and estimates, in the panel, the PDF and the CSV.
+- Dependency: `read-excel-file` (MIT), loaded only when an Excel file is read.
+- Tests: `quotes.test.ts` (7) and 14 more checks in `tests/e2e/cost.py` (29).
+
 ## Site, rule checks and the permit set (4 December 2026)
 
 ### Added

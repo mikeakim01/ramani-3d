@@ -86,3 +86,58 @@ export function pricesOf(overrides: Partial<Record<PriceKey, number>> = {}): Rec
 
 /** the month the default prices were gathered */
 export const PRICES_AS_OF = 'December 2026'
+
+// ------------------------------------------------------------------ where a price came from, and how sure it is
+
+/** a price the project (or the price book) has: from a supplier's quote, a price sheet, or typed in */
+export interface PriceInfo { date: string; source: string; kind: 'quote' | 'import' | 'own' }
+
+/** the date the default list was gathered, for its age */
+export const PRICES_DATE = '2026-12-04'
+export const isEstimate = (k: PriceKey) => priceByKey(k).basis === ESTIMATE
+
+/** days between two ISO dates */
+export const ageDays = (date: string, today = new Date().toISOString().slice(0, 10)) => Math.max(0, Math.round((Date.parse(today) - Date.parse(date)) / 86400000)) || 0
+/** a price older than this is flagged as old */
+export const STALE_DAYS = 90
+
+/**
+ * How far a price may be off, as a fraction: a recent quote ±5%, a supplier's price sheet
+ * ±8%, a price typed in ±10%, a published figure ±15%, an estimate ±30%; prices older than
+ * three months +10%, older than a year +20%.
+ */
+export function uncertainty(k: PriceKey, info: PriceInfo | undefined, own: boolean, today?: string): number {
+  let u = info ? { quote: 0.05, import: 0.08, own: 0.1 }[info.kind] : own ? 0.1 : isEstimate(k) ? 0.3 : 0.15
+  const age = ageDays(info?.date ?? PRICES_DATE, today)
+  if (age > 365) u += 0.2
+  else if (age > STALE_DAYS) u += 0.1
+  return u
+}
+
+/** names suppliers in Dar es Salaam use, for the quote request */
+export const SWAHILI: Partial<Record<PriceKey, string>> = {
+  cement: 'Saruji, mfuko wa kilo 50', sand: 'Mchanga', aggregate: 'Kokoto (20 mm)', hardcore: 'Mawe ya kujazia (hardcore)',
+  block100: 'Tofali la inchi 4', block125: 'Tofali la inchi 5', block150: 'Tofali la inchi 6', block200: 'Tofali la inchi 8',
+  brick: 'Tofali la kuchoma', stone: 'Mawe ya kujengea', rebar: 'Nondo (kwa kilo; au bei ya nondo moja ya mita 12 na ukubwa wake)',
+  mesh: 'BRC mesh A142', dpm: 'Nailoni ya DPM (gauge 1000)', formwork: 'Mbao na plywood za kenchi', sheet: 'Bati la rangi geji 28 (kwa mita)',
+  ridge: 'Kofia ya bati (ridge)', trusses: 'Kenchi za mbao na papi', fascia: 'Fascia board', gutter: 'Mifereji ya PVC (gutters)', membrane: 'Membrane ya kuzuia maji',
+  floorTile: 'Vigae vya sakafu', wallTile: 'Vigae vya ukutani', adhesive: 'Gundi ya vigae na grout', skirting: 'Skirting ya vigae',
+  emulsion: 'Rangi ya ndani (emulsion), ndoo lita 20', weathercoat: 'Rangi ya nje (weathercoat), ndoo lita 20', ceiling: 'Gypsum ceiling, pamoja na ufundi',
+  gypsumWall: 'Ukuta wa gypsum', doorInt: 'Mlango wa ndani na fremu', doorExt: 'Mlango wa nje / wa chuma', doorDouble: 'Mlango wa milango miwili',
+  doorSliding: 'Mlango wa aluminium wa kuteleza', winCasement: 'Dirisha la aluminium (casement)', winSliding: 'Dirisha la aluminium la kuteleza',
+  winFixed: 'Dirisha la aluminium lisilofunguka', winLouvre: 'Dirisha la louvre', grille: 'Grili za madirisha', sanitary: 'Seti ya choo (WC, sinki, bafu, bomba)', sink: 'Sinki ya jikoni',
+}
+export const SW_UNIT: Record<string, string> = { bag: 'mifuko', 'm³': 'm³', nr: 'pcs', 'm²': 'm²', m: 'mita', kg: 'kilo', bucket: 'ndoo', set: 'seti', day: 'siku' }
+
+/** the kind of shop each is bought from: a request goes to one kind at a time */
+export type Shop = 'hardware' | 'blocks' | 'quarry' | 'tiles' | 'aluminium' | 'carpentry' | 'contractor'
+export const SHOP_OF: Record<PriceKey, Shop> = {
+  cement: 'hardware', rebar: 'hardware', mesh: 'hardware', dpm: 'hardware', sheet: 'hardware', ridge: 'hardware', gutter: 'hardware', emulsion: 'hardware', weathercoat: 'hardware', membrane: 'hardware', grille: 'hardware',
+  sand: 'quarry', aggregate: 'quarry', hardcore: 'quarry', stone: 'quarry',
+  block100: 'blocks', block125: 'blocks', block150: 'blocks', block200: 'blocks', brick: 'blocks',
+  floorTile: 'tiles', wallTile: 'tiles', adhesive: 'tiles', skirting: 'tiles', sanitary: 'tiles', sink: 'tiles',
+  winCasement: 'aluminium', winSliding: 'aluminium', winFixed: 'aluminium', winLouvre: 'aluminium', doorSliding: 'aluminium',
+  doorInt: 'carpentry', doorExt: 'carpentry', doorDouble: 'carpentry', trusses: 'carpentry', fascia: 'carpentry', formwork: 'carpentry',
+  ceiling: 'contractor', gypsumWall: 'contractor', electrical: 'contractor', plumbing: 'contractor', fundi: 'contractor', helper: 'contractor',
+}
+export const SHOPS: [Shop, string][] = [['hardware', 'Hardware'], ['blocks', 'Block yard'], ['quarry', 'Sand and aggregate'], ['tiles', 'Tiles and sanitary'], ['aluminium', 'Aluminium windows'], ['carpentry', 'Carpentry'], ['contractor', 'Sub-contractors']]

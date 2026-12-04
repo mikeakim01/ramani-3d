@@ -20,13 +20,18 @@ import { footprint, roofGeometry } from '../roof'
 import { externalWalls, footprintRings, levelAbove, levelBelow, levelsByHeight, stairShape, storeyRise, underlayOf } from '../build/levels'
 import { coreOf, wallType } from '../build/walltypes'
 import { wallOutlines } from '../drawing/plan'
-import { pricesOf, priceByKey, type PriceKey } from './prices'
+import { STALE_DAYS, ageDays, isEstimate, pricesOf, priceByKey, uncertainty, type PriceInfo, type PriceKey } from './prices'
+import type { RequestLine } from './quotes'
 
 export interface BoqSettings {
   /** the project's own prices (TZS) */
   prices?: Partial<Record<PriceKey, number>>
   /** the project's own rates for items, by item code */
   rates?: Record<string, number>
+  /** where each of the project's own prices came from (a quote, a price sheet, typed in) and when */
+  priceInfo?: Partial<Record<PriceKey, PriceInfo>>
+  /** the last quote request sent, so a reply can be read by its numbers */
+  request?: { lines: RequestLine[]; date: string }
   /** strip foundation: width and depth below ground, m */
   footingWidth?: number
   digDepth?: number
@@ -63,7 +68,13 @@ export interface Boq {
   perM2: number
   materials: { k: PriceKey; label: string; unit: string; qty: number; note: string; cost: number }[]
   labour: { fundi: number; helper: number }
-  settings: Required<Omit<BoqSettings, 'prices' | 'rates'>>
+  /** how sure the total is: likely low and high, from each price's source and age */
+  range: { low: number; high: number }
+  /** shares of the measured work priced from quotes and price sheets, typed-in prices, published figures and estimates */
+  sources: { quote: number; own: number; published: number; estimate: number }
+  /** prices in use older than three months */
+  old: PriceKey[]
+  settings: Required<Omit<BoqSettings, 'prices' | 'rates' | 'priceInfo' | 'request'>>
 }
 
 // ------------------------------------------------------------------ recipes (per unit of the item)
@@ -301,7 +312,7 @@ export function measure(p: Project): Measured {
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
 export function buildBoq(p: Project, s: BoqSettings = {}): Boq {
-  const settings = { ...BOQ_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== undefined && k !== 'prices' && k !== 'rates')) } as Boq['settings']
+  const settings = { ...BOQ_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== undefined && !['prices', 'rates', 'priceInfo', 'request'].includes(k))) } as Boq['settings']
   const price = pricesOf(s.prices)
   const m = measure(p)
   const sections: BoqSection[] = []
@@ -387,6 +398,31 @@ export function buildBoq(p: Project, s: BoqSettings = {}): Boq {
   item('G4', 'Kitchen sink with taps, one per kitchen', 'nr', m.kitchens, [{ k: 'sink', q: 1 }])
 
   const measured = sections.reduce((t, x) => t + x.total, 0)
+
+  // how sure: each price's share of the work, its source and its age
+  let lo = 0, hi = 0
+  const src = { quote: 0, own: 0, published: 0, estimate: 0 }
+  const used = new Set<PriceKey>()
+  for (const sec of sections) for (const it of sec.items) {
+    if (it.own) { lo += it.amount * 0.9; hi += it.amount * 1.1; src.own += it.amount; continue }
+    for (const r of it.recipe) {
+      const part = r.q * price[r.k] * it.qty
+      const info = s.priceInfo?.[r.k]
+      const own = s.prices?.[r.k] !== undefined
+      const u = uncertainty(r.k, info, own)
+      lo += part * (1 - u); hi += part * (1 + u)
+      used.add(r.k)
+      if (info && info.kind !== 'own') src.quote += part
+      else if (own) src.own += part
+      else if (isEstimate(r.k)) src.estimate += part
+      else src.published += part
+    }
+  }
+  const share = (v: number) => (measured > 0 ? Math.round((v / measured) * 100) / 100 : 0)
+  const sources = { quote: share(src.quote), own: share(src.own), published: share(src.published), estimate: share(src.estimate) }
+  const old = [...used].filter((k) => s.priceInfo?.[k] && ageDays(s.priceInfo[k]!.date) > STALE_DAYS)
+  const onTop = (v: number) => { const pr = v * (1 + settings.prelims / 100); const ct = pr * (1 + settings.contingency / 100); return Math.round(ct * (settings.vat ? 1.18 : 1)) }
+
   const prelims = Math.round((measured * settings.prelims) / 100)
   const contingency = Math.round(((measured + prelims) * settings.contingency) / 100)
   const vat = settings.vat ? Math.round((measured + prelims + contingency) * 0.18) : 0
@@ -414,6 +450,7 @@ export function buildBoq(p: Project, s: BoqSettings = {}): Boq {
     sections: sections.filter((x) => x.items.length), measured, prelims, contingency, vat, total,
     gfa: round(m.gfa, 1), perM2: m.gfa > 0 ? Math.round(total / m.gfa) : 0,
     materials, labour: { fundi: Math.ceil(mats.get('fundi') ?? 0), helper: Math.ceil(mats.get('helper') ?? 0) }, settings,
+    range: { low: onTop(lo), high: onTop(hi) }, sources, old,
   }
 }
 
@@ -432,7 +469,9 @@ export function boqCsv(p: Project, b: Boq): string {
   rows.push(['', `Preliminaries ${b.settings.prelims}%`, '', '', '', b.prelims])
   rows.push(['', `Contingency ${b.settings.contingency}%`, '', '', '', b.contingency])
   if (b.settings.vat) rows.push(['', 'VAT 18%', '', '', '', b.vat])
-  rows.push(['', 'TOTAL', '', '', '', b.total], [])
+  rows.push(['', 'TOTAL', '', '', '', b.total])
+  rows.push(['', 'Likely range', '', '', b.range.low, b.range.high])
+  rows.push(['', `Priced from quotes ${Math.round(b.sources.quote * 100)}%, typed in ${Math.round(b.sources.own * 100)}%, published figures ${Math.round(b.sources.published * 100)}%, estimates ${Math.round(b.sources.estimate * 100)}%`], [])
   rows.push(['', `Gross floor area ${b.gfa} m²; cost per m² TZS ${tzs(b.perM2)}`], [])
   rows.push(['MATERIALS'], ['', 'Material', 'Unit', 'Quantity', 'Cost (TZS)', 'Note'])
   for (const mt of b.materials) rows.push(['', mt.label, mt.unit, mt.qty, mt.cost, mt.note])

@@ -797,3 +797,24 @@ td:last-child { text-align: right; padding-left: 12px }
 .rules-list .rs-warn .rs-icon { color: #c77700 }
 .rules-card .draw-grid input[type='number'] { font-size: 16px }
 @media (max-width: 820px) { .rules-cols { grid-template-columns: 1fr } }
+/* cost panel: sureness, price book, quotes */
+.boq-sure { flex-basis: 100%; margin: 0; font-size: 13px !important }
+.boq-sure.warn { color: #9a5b00 }
+.boq-bookbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.boq-bookbar .mute { flex: 1 1 260px; font-size: 13px }
+.boq-old { color: #9a5b00; text-transform: uppercase; font-size: 10.5px; letter-spacing: .08em }
+.boq-q { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+.boq-chips { display: flex; flex-wrap: wrap; gap: 6px }
+.boq-chips button { font: 600 12.5px var(--font); padding: 6px 10px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer }
+.boq-chips button.on { border-color: var(--rosso); color: var(--rosso) }
+.boq-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 14px }
+.boq-pick .boq-check { font-size: 13.5px }
+.boq-q textarea { width: 100%; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 8px; background: var(--bg); color: inherit; border: 1px solid var(--line); resize: vertical }
+.boq-row2 { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+.boq-row2 input[type='text'] { flex: 1 1 220px; font: inherit; padding: 6px 8px; background: var(--bg); color: inherit; border: 1px solid var(--line) }
+.boq-review { border: 2px solid var(--rosso); padding: 10px; border-bottom-width: 2px }
+.boq-rev td:nth-child(2) { font-size: 12.5px; max-width: 260px; text-align: left !important; white-space: normal }
+.boq-rev select { max-width: 260px; font: inherit; font-size: 12.5px }
+.boq-rev input[type='number'] { width: 110px; text-align: right; font: inherit; padding: 3px 6px }
+.boq-rev tr.far td { background: color-mix(in srgb, #c77700 14%, transparent) }
+.boq-prices td:nth-child(5) { color: var(--mute); font-size: 12px }
