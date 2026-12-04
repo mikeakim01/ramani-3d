@@ -342,3 +342,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Files:** `drawing/views.ts` (hidden-line painting with polygon clipping, `elevationDrawing`, `sectionCuts`, `sectionDrawing`, `roofPlanDrawing`, `cutMarks`), `roof.ts` (`roofGeometry`, pitch and overhang), `drawing/sheet.ts` (packing views onto sheets, numbering), `drawing/dxf.ts` (view layers), `main.ts` (Drawings dialog choices; roof pitch and eaves in the 3D view).
 - **Status:** ✅ verified (`drawing.test.ts`: widths, hidden walls, levels, ridge height, cuts, sheet numbering, DXF layers; `tests/e2e/drawings.py` 24/24; hip, gable, mono-pitch and flat sets checked by eye).
 
+### F62. Cost estimate (bill of quantities in TZS)
+- **Files:** `boq/boq.ts` (measuring from the model, recipes, pricing, totals, materials, CSV), `boq/prices.ts` (price list with sources), `boq/pdf.ts` (A4 bill), `boq/panel.ts` (Cost panel: bill, materials, price list, settings), `main.ts` (Cost button; Ctrl+Z in the 3D view), `model.ts` (`project.boq`).
+- **Status:** ✅ verified (`boq.test.ts` 9; `tests/e2e/cost.py` 15/15; the bill PDF checked by eye).
+

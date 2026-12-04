@@ -735,3 +735,32 @@ td:last-child { text-align: right; padding-left: 12px }
 .radio-list label { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; cursor: pointer; line-height: 1.35 }
 .radio-list input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--rosso); flex: none }
 .sheet-card .draw-grid input[type='number'] { font-size: 16px }
+
+/* cost panel */
+.boq-card { width: min(1040px, 100%) }
+.boq-sum { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: baseline }
+.boq-fig { display: grid; gap: 2px }
+.boq-fig span { font: 700 11px var(--font); text-transform: uppercase; letter-spacing: .1em; color: var(--mute) }
+.boq-fig b { font-size: 17px; font-weight: 600 }
+.boq-fig.big b { font-size: 26px; color: var(--rosso) }
+.boq-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line) }
+.boq-tabs button { font: 700 12px var(--font); text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border: 0; background: none; color: var(--mute); border-bottom: 3px solid transparent; cursor: pointer }
+.boq-tabs button.on { color: inherit; border-bottom-color: var(--rosso) }
+.boq-body { max-height: 52dvh; overflow: auto; display: grid; gap: 12px; align-content: start }
+.boq-table { width: 100%; border-collapse: collapse; font-size: 13.5px }
+.boq-table th { position: sticky; top: 0; background: var(--panel); text-align: left; font: 700 11px var(--font); text-transform: uppercase; letter-spacing: .08em; color: var(--mute); padding: 6px; border-bottom: 1px solid var(--line) }
+.boq-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top }
+.boq-table td:nth-child(n+4) { text-align: right; white-space: nowrap }
+.sheet-card .boq-rate input { font-size: 14px; font-weight: 400; padding: 3px 6px; height: 30px; min-height: 0 }
+.boq-table tr.sec td { text-align: left !important; font-weight: 800; padding-top: 12px; text-transform: uppercase; letter-spacing: .04em }
+.boq-table tr.tot td { font-weight: 700 }
+.boq-table tr.grand td { font-weight: 800; font-size: 15px; border-top: 2px solid currentColor }
+.boq-table tr.own td { background: color-mix(in srgb, var(--rosso) 7%, transparent) }
+.boq-rate { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end }
+.boq-rate input { width: 112px; text-align: right; font: inherit; padding: 3px 6px; background: var(--bg); color: inherit; border: 1px solid var(--line) }
+.boq-reset { border: 0; background: none; cursor: pointer; color: var(--rosso); font-size: 15px; padding: 0 2px }
+.boq-note { font-size: 13px !important }
+.boq-check { display: flex; gap: 8px; align-items: center; font-size: 15px }
+.boq-check input { width: 18px; height: 18px; accent-color: var(--rosso) }
+.boq-prices td:nth-child(4) { text-align: left; white-space: normal; font-size: 12.5px; color: var(--mute) }
+.boq-mats td:nth-child(2) { text-align: right; white-space: nowrap }

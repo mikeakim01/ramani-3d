@@ -287,8 +287,11 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     refresh()
     persist()
   }
+  /** the Cost panel, while open */
+  let costPanel: { refresh(): void } | null = null
   function afterHistory(verb: string, label: string | null) {
     if (!label) return
+    if (document.getElementById('boqDlg')) costPanel?.refresh()
     editor.sel = null
     refresh()
     persist()
@@ -1309,6 +1312,10 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     }
     $('save').onclick = saveProjectFile
     $('drawings').onclick = () => void openDrawings()
+    $('cost').onclick = async () => {
+      const { openCost } = await import('./boq/panel')
+      costPanel = openCost({ project: P, commit: (l) => commit(l), save: saveFile, status, slug })
+    }
   }
 
   // ------------------------------------------------------------------ drawings: PDF sheets and DXF
@@ -1437,6 +1444,12 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape' && !$('helpDlg').hidden) { $('helpDlg').hidden = true; return }
     if (e.key === 'Escape' && !$('drawDlg').hidden) { $('drawDlg').hidden = true; return }
+    // the 3D view: undo the roof, wall height and cost changes (the Studio has its own)
+    if (step === 8 && !envOpen && (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) {
+      e.preventDefault()
+      if (e.key.toLowerCase() === 'y' || e.shiftKey) redo(); else undo()
+      return
+    }
     if (step < 2 || step > 7 || analysing) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }

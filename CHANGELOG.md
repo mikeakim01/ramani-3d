@@ -3,6 +3,23 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Cost estimate: bill of quantities in TZS (4 December 2026)
+
+### Added
+- **Cost** button in the 3D view: a bill of quantities measured from every floor of the model and priced for Dar es Salaam in shillings.
+  - **Substructure**: trench excavation, strip footings, block foundation walling, hardcore, damp-proof membrane, ground slab and mesh (footing width and depth are settings).
+  - **Concrete**: suspended slabs (less stair holes), slab and beam formwork, ring beams on all masonry walls, stairs, and reinforcement by the kilo.
+  - **Walling** by build-up (8", 6", 5", 4" block, brick, stone, gypsum partitions), net of doors and windows; gables and parapets.
+  - **Roofing**: trusses on plan, sheets on the true sloping area at the roof's pitch, ridge and hip capping, fascia and gutters; or a flat concrete roof with membrane.
+  - **Doors and windows** counted by type and size, with burglar-proof grilles.
+  - **Finishes**: internal plaster and external render from the walls' real faces, soffit plaster, gypsum ceilings under the roof, screed, floor tiles from the rooms, skirtings less door openings, bathroom and kitchen wall tiles, emulsion and weathercoat.
+  - **Services** allowances: electrical and plumbing on the floor area, bathroom sets and kitchen sinks.
+  - Preliminaries (5%), contingency (10%) and VAT at 18% (off by default), all changeable; total and cost per m² of floor.
+- **Price list** of 43 materials, labour and items in TZS, each with where it comes from: published figures (cement at the Dar es Salaam depots, Aug 2026; block yards, roofing sheets and aluminium windows advertised in Dar es Salaam; tiles; Y12 bars; day rates) or marked as an estimate to check with a supplier. Item rates are built from the list by recipes, so a new cement price flows into walling, plaster and concrete. Any price, or any item's rate, can be changed; changes are saved with the project and undoable (Ctrl+Z now works in the 3D view).
+- **Materials to order**: cement bags (and tonnes), blocks by size, sand and aggregate (and tipper loads), Y12 bars, roofing sheets, tile boxes, paint buckets; fundi and labourer days.
+- **Downloads**: the bill as an A4 PDF (bill with page totals carried forward, collection, materials and the price list used) and as a CSV that opens in Excel.
+- Tests: `boq.test.ts` (9: measured walls, faces, floors, roof slope, totals, prices flowing through, own rates, materials, exports) and `tests/e2e/cost.py` (15).
+
 ## Elevations, sections and roof plans (4 December 2026)
 
 ### Added

@@ -58,6 +58,14 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | D7 | Stairs are straight or U-turn only; no L-shaped, winder or spiral stairs, and no external stairs. | Low | `stairShape`. | Later. |
 | D5 | IFC doors and windows are simple panels (no frames or leaves), and spaces are the clear floor between walls. | Low | `ifc.ts`. | With door and window families. |
 
+## Cost estimate
+
+| # | Issue | Severity | Evidence | Planned |
+|---|---|---|---|---|
+| Q1 | About two thirds of the default prices are estimates marked "check with your supplier"; only cement, blocks, roofing sheets, aluminium windows, tiles, Y12 bars and day rates come from published 2026 figures. | Medium | `boq/prices.ts` basis notes. | Owner to supply a current supplier price list; NCC basic price lists when published for Dar es Salaam. |
+| Q2 | Foundations are strip footings on firm ground everywhere, with assumed reinforcement rates (kg/m³); no columns, lintels or beams over wide openings. A structural engineer's design will change these. | Medium | `boq/boq.ts`. | Footing and frame options. |
+| Q3 | Services are allowances per m² and per room, not measured; external works, septic tank, water tank and fence are left out. | Medium | — | Site items with the plot (section 4). |
+
 ## Platform and verification
 
 | # | Issue | Severity | Evidence | Planned |

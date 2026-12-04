@@ -97,18 +97,18 @@ export class Page {
    */
   text(p: P, s: string, size: number, o: TextOpts = {}): this {
     if (!s) return this
-    // "²" is drawn as a small raised 2: not every viewer's stand-in for Helvetica has the glyph
-    if (s.includes('²')) {
-      const parts = s.split('²')
+    // "²" and "³" are drawn as a small raised 2 or 3: not every viewer's stand-in for Helvetica has the glyphs
+    if (/[²³]/.test(s)) {
+      const parts = s.split(/([²³])/)
       const sup = size * 0.62
-      const total = parts.reduce((w, t) => w + this.measure(t, size, o.bold), 0) + (parts.length - 1) * this.measure('2', sup, o.bold)
+      const digit = (t: string) => (t === '²' ? '2' : '3')
+      const total = parts.reduce((w, t, i) => w + (i % 2 ? this.measure(digit(t), sup, o.bold) + 0.1 : this.measure(t, size, o.bold)), 0)
       const r = o.rot ?? 0, c = Math.cos(r), sn = Math.sin(r)
       let x = o.align === 'center' ? -total / 2 : o.align === 'right' ? -total : 0
       const at = (dx: number, up: number): P => ({ x: p.x + dx * c + up * sn, y: p.y + dx * sn - up * c })
       parts.forEach((t, i) => {
-        this.text(at(x, 0), t, size, { ...o, align: 'left' })
-        x += this.measure(t, size, o.bold)
-        if (i < parts.length - 1) { this.text(at(x + 0.1, size * 0.55), '2', sup, { ...o, align: 'left' }); x += this.measure('2', sup, o.bold) + 0.1 }
+        if (i % 2) { this.text(at(x + 0.1, size * 0.55), digit(t), sup, { ...o, align: 'left' }); x += this.measure(digit(t), sup, o.bold) + 0.1 }
+        else { this.text(at(x, 0), t, size, { ...o, align: 'left' }); x += this.measure(t, size, o.bold) }
       })
       return this
     }
@@ -121,7 +121,7 @@ export class Page {
     return this
   }
   /** the width in mm that text() would give */
-  measure(s: string, size: number, bold = false): number { return textWidth(s.replace(/²/g, '2'), bold) * (size / 0.718) }
+  measure(s: string, size: number, bold = false): number { return textWidth(s.replace(/[²³]/g, '2'), bold) * (size / 0.718) }
 }
 
 /** The PDF file for some pages. */

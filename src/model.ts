@@ -12,6 +12,7 @@ import { uid } from './types'
 import { wallBounds } from './geometry'
 import type { SheetOptions } from './drawing/sheet'
 import type { Stair } from './build/levels'
+import type { BoqSettings } from './boq/boq'
 import { normaliseEnv, type Environment } from './env/model'
 
 export type { PlanPx }
@@ -93,6 +94,8 @@ export interface Project {
   environment?: Environment
   /** title block details and choices for drawing sheets, remembered between exports */
   sheet?: Partial<Omit<SheetOptions, 'levels' | 'date' | 'project'>>
+  /** the bill of quantities: the project's own prices, rates and settings */
+  boq?: BoqSettings
 }
 
 export const FILE_APP = 'ramani3d'
