@@ -1065,7 +1065,97 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       } catch { status('The 3D file couldn’t be made.') }
     }
     $('save').onclick = saveProjectFile
+    $('drawings').onclick = () => void openDrawings()
   }
+
+  // ------------------------------------------------------------------ drawings: PDF sheets and DXF
+  const drawForm = $('drawForm') as HTMLFormElement
+  const dfield = <T extends HTMLInputElement | HTMLSelectElement>(name: string) => drawForm.elements.namedItem(name) as T
+  const TEXT_FIELDS = ['project', 'client', 'location', 'drawnBy', 'checkedBy', 'numberPrefix', 'revision'] as const
+  async function openDrawings() {
+    const { defaultSheetOptions } = await import('./drawing/sheet')
+    const o = { ...defaultSheetOptions(P()), ...(P().sheet ?? {}) }
+    for (const k of TEXT_FIELDS) dfield<HTMLInputElement>(k).value = String(o[k] ?? '')
+    dfield<HTMLSelectElement>('paper').value = o.paper
+    dfield<HTMLSelectElement>('scale').value = String(o.scale)
+    dfield<HTMLSelectElement>('north').value = String(o.north)
+    for (const k of ['dims', 'rooms', 'areas'] as const) dfield<HTMLInputElement>(k).checked = o[k]
+    const box = $('drawLevels')
+    box.querySelectorAll('label').forEach((l) => l.remove())
+    P().levels.forEach((l, i) => {
+      if (!l.walls.length) return
+      const lab = document.createElement('label')
+      lab.innerHTML = `<input type="checkbox" name="lv" value="${i}" checked> `
+      lab.append(l.name || `Level ${i + 1}`)
+      box.append(lab)
+    })
+    box.hidden = box.querySelectorAll('label').length < 2
+    $('drawDlg').hidden = false
+    void drawFit()
+    dfield<HTMLInputElement>('client').focus()
+  }
+  /** the dialog's choices, remembered on the project */
+  async function drawOptions() {
+    const { defaultSheetOptions } = await import('./drawing/sheet')
+    const base = defaultSheetOptions(P())
+    const sc = dfield<HTMLSelectElement>('scale').value
+    const o = {
+      ...base,
+      ...Object.fromEntries(TEXT_FIELDS.map((k) => [k, dfield<HTMLInputElement>(k).value.trim()])),
+      paper: dfield<HTMLSelectElement>('paper').value as typeof base.paper,
+      scale: sc === 'auto' ? ('auto' as const) : Number(sc),
+      north: Number(dfield<HTMLSelectElement>('north').value),
+      dims: dfield<HTMLInputElement>('dims').checked,
+      rooms: dfield<HTMLInputElement>('rooms').checked,
+      areas: dfield<HTMLInputElement>('areas').checked,
+      levels: [...drawForm.querySelectorAll<HTMLInputElement>('input[name="lv"]:checked')].map((i) => Number(i.value)),
+    }
+    if (!o.project) o.project = base.project
+    return o
+  }
+  function rememberDrawing(o: Awaited<ReturnType<typeof drawOptions>>) {
+    const keep = { client: o.client, location: o.location, drawnBy: o.drawnBy, checkedBy: o.checkedBy, numberPrefix: o.numberPrefix, revision: o.revision, paper: o.paper, scale: o.scale, north: o.north, dims: o.dims, rooms: o.rooms, areas: o.areas }
+    if (JSON.stringify(keep) !== JSON.stringify(P().sheet ?? {})) { P().sheet = keep; commit('Drawing details') }
+  }
+  /** say what scale each floor will print at */
+  async function drawFit() {
+    const { fitScale } = await import('./drawing/sheet')
+    const o = await drawOptions()
+    const idx = o.levels.length ? o.levels : P().levels.map((_, i) => i).filter((i) => P().levels[i].walls.length)
+    if (!idx.length) { $('drawFit').textContent = 'There are no walls to draw yet.'; return }
+    const fits = idx.map((i) => `${P().levels[i].name || `Level ${i + 1}`} at 1:${fitScale(P(), i, o).scale}`)
+    $('drawFit').textContent = `${idx.length === 1 ? 'One sheet' : `${idx.length} sheets`} on ${o.paper}: ${fits.join(', ')}.`
+  }
+  drawForm.addEventListener('change', () => void drawFit())
+  drawForm.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    status('Drawing the sheets…')
+    try {
+      const { sheetsPdf } = await import('./drawing/sheet')
+      const o = await drawOptions()
+      rememberDrawing(o)
+      const pdf = sheetsPdf(P(), o)
+      said(await saveFile(`${slug()}-plans.pdf`, new Blob([pdf as BlobPart], { type: 'application/pdf' })), 'PDF sheets')
+    } catch (err) { console.error(err); status('The sheets couldn’t be made.') }
+  })
+  $('drawDxf').onclick = async () => {
+    status('Writing the DXF…')
+    try {
+      const [{ planDxf, dxfBytes }, { fitScale }] = await Promise.all([import('./drawing/dxf'), import('./drawing/sheet')])
+      const o = await drawOptions()
+      rememberDrawing(o)
+      const first = o.levels[0] ?? P().levels.findIndex((l) => l.walls.length)
+      // text in the CAD file is sized for the scale the sheets would print at
+      const scale = o.scale === 'auto' ? fitScale(P(), Math.max(0, first), o).scale : o.scale
+      const dxf = dxfBytes(planDxf(P(), { scale, dims: o.dims, rooms: o.rooms, areas: o.areas, levels: o.levels }))
+      said(await saveFile(`${slug()}-plans.dxf`, new Blob([dxf as BlobPart], { type: 'application/dxf' })), 'DXF file (millimetres)')
+    } catch (err) { console.error(err); status('The DXF couldn’t be made.') }
+  }
+  const closeDrawings = () => { $('drawDlg').hidden = true; $('drawings').focus() }
+  $('drawClose').onclick = closeDrawings
+  // Esc from anywhere in the dialog, fields included
+  $('drawDlg').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeDrawings() } })
+  $('drawDlg').onclick = (e) => { if (e.target === $('drawDlg')) closeDrawings() }
   const slug = () => P().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan'
   const said = (r: string, what: string) => status(r === 'saved' ? `${what} ready.` : r === 'declined' ? 'Download cancelled.' : 'The download didn’t go through.')
   async function saveProjectFile() {
@@ -1083,6 +1173,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     const tag = (e.target as HTMLElement)?.tagName
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape' && !$('helpDlg').hidden) { $('helpDlg').hidden = true; return }
+    if (e.key === 'Escape' && !$('drawDlg').hidden) { $('drawDlg').hidden = true; return }
     if (step < 2 || step > 7 || analysing) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }

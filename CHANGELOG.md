@@ -3,7 +3,18 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
-## Unreleased — Interior furniture and storage racks (4 December 2026)
+## Unreleased — Drawings: PDF sheets and DXF (4 December 2026)
+
+### Added
+- **Drawings** button in the 3D view: floor plans as **PDF drawing sheets** or a **DXF file for CAD**.
+  - **Sheets**: A1, A2, A3 or A4 landscape, one floor per sheet, vector and true to scale. The scale is 1:50, 1:100, 1:200 or 1:500, picked to fit the paper or chosen; the dialog says what each floor will print at.
+  - **On each sheet**: walls drawn solid with clean corners and junctions; door leaves and swings, double and sliding doors; window frames and glass; room names with their areas; dimension chains on all four sides (wall junctions and openings, then the overall size), in millimetres, with figures that step aside when a gap is too narrow.
+  - **Sheet furniture**: border, north arrow (turn it to suit the site), scale bar, the plan's title and scale, and a title block with project, client, location, drawing, scale and paper, date, drawn and checked by, sheet number (A-101, A-102 …), revision and standard notes.
+  - **DXF**: AutoCAD R12, which every CAD program opens, in millimetres at full size, with US National CAD Standard layers (A-WALL, A-DOOR, A-GLAZ, A-AREA-IDEN, A-ANNO-DIMS, A-ANNO-TTLB). Walls are closed polylines, swings are arcs, text is sized for the print scale. Floors sit side by side.
+  - Title block details are saved with the project, so the next export is ready.
+- Tests: `src/__tests__/drawing.test.ts` (8: outlines, gaps, dimensions, valid PDF with a correct cross-reference table, true scale, Helvetica widths, DXF) and `tests/e2e/drawings.py` (16: dialog, fit, PDF checked with poppler, DXF audited with ezdxf, remembered details).
+
+## Interior furniture and storage racks (4 December 2026)
 
 ### Added
 - **Interior furniture** in the Environment Studio, in a new *Interior* tab: 38 pieces built in code (MIT, nothing downloaded), each with finishes to choose from.

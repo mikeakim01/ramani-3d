@@ -122,6 +122,7 @@
       <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>3.0</option><option>3.3</option><option>3.6</option></select> m</label>
       <div class="hud-actions">
         <button class="hud-btn" id="snap" type="button">Snapshot</button>
+        <button class="hud-btn" id="drawings" type="button">Drawings</button>
         <button class="hud-btn" id="glb" type="button">3D file</button>
         <button class="hud-btn red" id="save" type="button">Save project</button>
       </div>
@@ -166,6 +167,37 @@
     <p class="mute t-desk">Shortcuts: <kbd>V</kbd> select · <kbd>W</kbd> wall (drag, or click point to point; type a length and <kbd>Enter</kbd> for an exact wall; double-click or <kbd>Esc</kbd> to finish) · <kbd>R</kbd> room · <kbd>T</kbd> trace a wall · <kbd>X</kbd> flip door swing (<kbd>Shift X</kbd> hinge) · double-click a wall to split · <kbd>D</kbd> door · <kbd>N</kbd> window · <kbd>L</kbd> name a room · <kbd>S</kbd> set the scale · <kbd>M</kbd> tape measure · arrow keys nudge the selection (<kbd>Shift</kbd> for 50 cm) · <kbd>F</kbd> fit · <kbd>Ctrl Z</kbd> undo · <kbd>Delete</kbd> remove</p>
     <div class="row"><a class="btn-line" href="/status" target="_blank" rel="noopener">System status</a><button class="btn-red" id="helpClose" type="button">Close</button></div>
   </div>
+</div>
+<div class="modal" id="drawDlg" hidden>
+  <form class="sheet-card draw-card" role="dialog" aria-modal="true" aria-labelledby="drawTitle" id="drawForm" autocomplete="off">
+    <h2 id="drawTitle">Drawings</h2>
+    <p class="mute">Floor plans with dimensions, as PDF sheets to print or send, or as a DXF to open in AutoCAD, ArchiCAD, Revit or BricsCAD. The title block details are saved with the project.</p>
+    <div class="draw-grid">
+      <label class="fld wide"><span>Project</span><input type="text" name="project" maxlength="80"></label>
+      <label class="fld"><span>Client</span><input type="text" name="client" maxlength="80"></label>
+      <label class="fld"><span>Location</span><input type="text" name="location" maxlength="80" placeholder="Plot, area, city"></label>
+      <label class="fld"><span>Drawn by</span><input type="text" name="drawnBy" maxlength="40"></label>
+      <label class="fld"><span>Checked by</span><input type="text" name="checkedBy" maxlength="40"></label>
+      <label class="fld"><span>Sheet numbers start</span><input type="text" name="numberPrefix" maxlength="8"></label>
+      <label class="fld"><span>Revision</span><input type="text" name="revision" maxlength="12"></label>
+      <label class="fld"><span>Paper</span><select name="paper"><option>A1</option><option>A2</option><option selected>A3</option><option>A4</option></select></label>
+      <label class="fld"><span>Scale</span><select name="scale"><option value="auto">Fit to the paper</option><option value="50">1:50</option><option value="100">1:100</option><option value="200">1:200</option><option value="500">1:500</option></select></label>
+      <label class="fld"><span>North arrow points</span><select name="north"><option value="0">Up the sheet</option><option value="45">Up and right</option><option value="90">Right</option><option value="135">Down and right</option><option value="180">Down</option><option value="225">Down and left</option><option value="270">Left</option><option value="315">Up and left</option></select></label>
+    </div>
+    <fieldset class="draw-checks">
+      <legend>Show</legend>
+      <label><input type="checkbox" name="dims" checked> Dimensions</label>
+      <label><input type="checkbox" name="rooms" checked> Room names</label>
+      <label><input type="checkbox" name="areas" checked> Room areas</label>
+    </fieldset>
+    <fieldset class="draw-checks" id="drawLevels"><legend>Floors</legend></fieldset>
+    <p class="draw-fit" id="drawFit" aria-live="polite"></p>
+    <div class="row">
+      <button class="btn-line" type="button" id="drawClose">Close</button>
+      <button class="btn-line" type="button" id="drawDxf">DXF for CAD</button>
+      <button class="btn-red" type="submit" id="drawPdf">PDF sheets</button>
+    </div>
+  </form>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>

@@ -10,6 +10,7 @@ import type { RoofStyle } from './roof'
 import type { Opening, Project as PlanPx, RoomLabel, Wall } from './types'
 import { uid } from './types'
 import { wallBounds } from './geometry'
+import type { SheetOptions } from './drawing/sheet'
 import { normaliseEnv, type Environment } from './env/model'
 
 export type { PlanPx }
@@ -74,6 +75,8 @@ export interface Project {
    * the levels so it can never change the building. Absent until first opened.
    */
   environment?: Environment
+  /** title block details and choices for drawing sheets, remembered between exports */
+  sheet?: Partial<Omit<SheetOptions, 'levels' | 'date' | 'project'>>
 }
 
 export const FILE_APP = 'ramani3d'

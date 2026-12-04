@@ -63,6 +63,10 @@ Runs the same way (`python tests/e2e/environment.py` against `vite preview`). It
 
 Touch devices at 390×844, 360×740 and 844×390, plus a desktop guard. Covers no sideways scrolling, Back/Next always on screen, the step sheet's drag states (full → half → small), every 3D-view control on screen, the walk pad, the Environment Studio's library sheet, tap-to-place and details sheet, and the landscape layouts. Real-device checks (iPhone Safari, Android Chrome) are still manual.
 
+### Drawings suite (`tests/e2e/drawings.py`): 16 of 16 pass (4 December 2026)
+
+The Drawings button and dialog; the fit line (A3 1:100, A4 1:200 for the demo); the PDF checked with `pdfinfo` and `pdftotext` (one A3 landscape page, title block, 14240 × 10240 dimensions, room names and areas); the DXF audited with `ezdxf` (R12, no errors, standard layers, 14240 × 10240 mm walls, swings, room names); the details remembered and refilled; Close and Esc. Needs poppler and `pip install ezdxf`.
+
 ### Furniture suite (`tests/e2e/furniture.py`): 21 of 21 pass (4 December 2026)
 
 Storage racks: the Storage tab and its five rendered thumbnails; placing a rack (placed square), the real model replacing the loading box at its true size (1.70 × 1.80 × 0.73 m) on the ground; a finish; the quarter-turn button; a rack inside the house on the floor, with that room's automatic furniture stepping aside; its footprint as a walk-mode solid. Interior: the tab with all 38 pieces and thumbnails, placing a sofa and moving it indoors, a leather finish, a sofa blocking walking while a rug doesn't. Then save, reopen and GLB export.

@@ -1,7 +1,7 @@
 # Ramani 3D — Outstanding Issues
 
 Known problems and gaps that are not fixed yet. Updated at the end of each phase.
-**Last updated:** 4 December 2026, interior furniture and storage racks.
+**Last updated:** 4 December 2026, drawings (PDF sheets and DXF).
 
 Severity: **High** — wrong result a person will likely meet; **Medium** — wrong result in some plans, or a missing safeguard; **Low** — rough edge.
 
@@ -43,6 +43,16 @@ Severity: **High** — wrong result a person will likely meet; **Medium** — wr
 | E9 | Racks are one piece each: shelves can't be moved or counted, and nothing can be put on them. | Low | — | Later, if needed. |
 | E10 | Furniture is placed on the ground floor. On an upper floor it needs its *Above ground* value set by hand to the floor height, and the automatic furniture there doesn't step aside. | Medium | `scene.ts` groundAt. | With multi-storey selection. |
 | E11 | The Studio still frames the whole plot: to furnish a room you zoom in, and with the roof on (the default) the inside is hidden. Choose Roof: none in the 3D view first. | Low | — | A "look inside" view in the Studio. |
+
+## Drawings
+
+| # | Issue | Severity | Evidence | Planned |
+|---|---|---|---|---|
+| D1 | Plans only: no sections, elevations, roof plan or site plan yet. | High (permits need them) | — | Next: sections and elevations from the model. |
+| D2 | Dimensions are drawn as lines and text, not CAD dimension objects, so they don't update when the DXF is edited. | Medium | `dxf.ts`. | Move the DXF to R2000+ with DIMENSION entities and hatching. |
+| D3 | Only walls that run straight across or down get dimension chains; angled walls are drawn but not dimensioned. Internal dimensions (room by room) aren't added. | Medium | `plan.ts` dimensions(). | Internal chains, and aligned dimensions for angled walls. |
+| D4 | On a large plan at 1:200, short dimension figures and room names in small rooms can overlap. Choosing A1 or A2 at 1:100 avoids it. | Low | Mbweni villa on A3. | Smarter placement. |
+| D5 | No IFC export for BIM tools yet. | Medium | — | After sections. |
 
 ## Platform and verification
 

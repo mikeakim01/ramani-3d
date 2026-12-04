@@ -321,3 +321,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 - **Status:** ✅ verified (`interior.test.ts` builds every piece in every finish and checks its size; `tests/e2e/furniture.py` 21/21).
 - **Limits:** placed on the ground floor (upper floors need a lift value); the automatic room furniture is still simple shapes.
 
+### F58. Drawings: PDF sheets and DXF
+- **Files:** `drawing/plan.ts` (wall outlines by polygon union, door and window symbols, room names and areas, dimension chains), `drawing/pdf.ts` (vector PDF writer, base-14 Helvetica, deflated streams), `drawing/sheet.ts` (paper, scale fitting, border, title block, north arrow, scale bar), `drawing/dxf.ts` (R12 ASCII, NCS layers, mm), `main.ts` (Drawings dialog; `project.sheet` remembers the title block). Depends on `polygon-clipping` (MIT), loaded only when drawing.
+- **Status:** ✅ verified (`drawing.test.ts`; `tests/e2e/drawings.py` 16/16; the demo house and the Mbweni villa read from its PDF, both checked by eye as PDF and DXF).
+

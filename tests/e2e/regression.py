@@ -107,7 +107,7 @@ with sync_playwright() as p:
     width = lambda: proj(pg, 'Math.max(...p.walls.flatMap(w=>[w.a.x,w.b.x])) - Math.min(...p.walls.flatMap(w=>[w.a.x,w.b.x]))')
     w0 = width()
     pg.mouse.click(*scr(pg, 110, 82)); pg.mouse.click(*scr(pg, 810, 82)); pg.wait_for_timeout(300)
-    pg.fill('.modal input[type=number]', '7'); pg.click('.modal button[type=submit]'); pg.wait_for_timeout(300)
+    pg.fill('.modal:not([hidden]) input[type=number]', '7'); pg.click('.modal:not([hidden]) button[type=submit]'); pg.wait_for_timeout(300)
     sc, w1 = proj(pg, 'P.underlay.mPerPx'), width()
     check('Scale: measuring the 14 m line as 7 m halves the plan', abs(sc - 0.01) < 0.0003 and abs(w1 - w0 / 2) < 0.05, f'{sc:.5f} m/px · house {w0:.2f} m → {w1:.2f} m')
     pg.keyboard.press('Control+z'); pg.wait_for_timeout(200)

@@ -698,3 +698,16 @@ td:last-child { text-align: right; padding-left: 12px }
   /* the step row scrolls: fade its edges instead of slicing the neighbouring steps */
   .stepper { -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); padding-inline: 10px }
 }
+
+/* drawings dialog */
+.draw-card { width: min(720px, 100%) }
+.draw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px }
+.draw-grid .fld { display: grid; gap: 4px }
+.draw-grid .fld.wide { grid-column: 1 / -1 }
+.draw-grid .fld > span, .draw-checks legend { font: 700 11px var(--font); text-transform: uppercase; letter-spacing: 0.1em; color: var(--mute) }
+.draw-checks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center }
+.draw-checks legend { margin-bottom: 6px; padding: 0 }
+.draw-checks label { display: inline-flex; gap: 8px; align-items: center; font-size: 15px; min-height: 32px; cursor: pointer }
+.draw-checks input { width: 18px; height: 18px; accent-color: var(--rosso) }
+.draw-fit { font-size: 14px !important; color: var(--mute); min-height: 1.4em }
+@media (max-width: 560px) { .draw-grid { grid-template-columns: 1fr } }
