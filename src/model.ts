@@ -15,6 +15,7 @@ import type { Stair } from './build/levels'
 import type { BoqSettings } from './boq/boq'
 import type { Site } from './rules/rules'
 import { normaliseEnv, type Environment } from './env/model'
+import type { FinishId } from './finish'
 
 export type { PlanPx }
 
@@ -73,7 +74,13 @@ export interface Level {
   stairs?: Stair[]
   /** this floor's own drawing (an upper floor read from its own plan); else the project's */
   underlay?: Underlay
+  /** openings in this floor's slab over a double-height space below, guarded by a railing */
+  voids?: Void[]
 }
+
+/** a double-height opening in a floor: a rectangle on plan, m, with a railing on its open sides */
+export interface Void { id: string; x: number; y: number; w: number; h: number; rail?: Railing }
+export type Railing = 'steel' | 'glass' | 'none'
 
 export interface Project {
   version: 3
@@ -99,6 +106,8 @@ export interface Project {
   boq?: BoqSettings
   /** the plot and its details, for the rule checks and the permit drawings */
   site?: Partial<Site>
+  /** the interior finish of the whole house (finish.ts); rooms can differ. Unset: the classic look */
+  finish?: FinishId
 }
 
 export const FILE_APP = 'ramani3d'

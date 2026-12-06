@@ -929,3 +929,32 @@ td:last-child { text-align: right; padding-left: 12px }
   body { overscroll-behavior: none }
   .appfoot { display: none }
 }
+
+/* double-height voids on the plan */
+.overlay .void rect { fill: rgb(10 132 255 / 0.07); stroke: #0a84ff; stroke-dasharray: 8 5; cursor: pointer }
+.overlay .void path { stroke: #0a84ff; opacity: 0.5; fill: none; pointer-events: none }
+.overlay .void text { fill: #0a84ff; stroke: #fff; paint-order: stroke; font-weight: 700; text-anchor: middle; letter-spacing: 0.1em; pointer-events: none }
+.overlay .void.on rect { stroke: var(--rosso); fill: rgb(225 6 0 / 0.07) }
+.overlay .void.on path, .overlay .void.on text { stroke: var(--rosso) }
+.overlay .void.on text { fill: var(--rosso); stroke: #fff }
+.card .fin-sel { min-height: 36px; font-size: 14px; padding-block: 4px }
+
+/* demo buildings on the start screen */
+.demos { grid-column: 1 / -1; display: grid; gap: 14px; margin-top: 6px }
+.demos-head { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap }
+.demos-head h2 { font: 700 22px/1.2 var(--display); letter-spacing: -0.02em }
+.demos-head p { margin: 0; color: var(--mute); font-size: 14.5px }
+.demo-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px }
+.demo-card { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); color: var(--ink); text-align: left; font: inherit; cursor: pointer; box-shadow: var(--shadow); transition: transform .15s ease, border-color .15s ease }
+.demo-card:hover { border-color: var(--rosso); transform: translateY(-2px) }
+.demo-card:active { transform: scale(0.98) }
+.demo-card svg { width: 100%; height: auto; aspect-ratio: 120 / 68; padding: 10px; border-radius: 14px; background: var(--panel-2); fill: none; stroke: var(--rosso); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.demo-text { display: grid; gap: 2px }
+.demo-text small { font: 600 10.5px var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute) }
+.demo-text b { font: 600 15px/1.25 var(--display); letter-spacing: -0.01em }
+.demo-text span { font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums }
+@media (max-width: 1100px) { .demo-row { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+@media (max-width: 860px) {
+  .demo-row { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 calc(-1 * max(5vw, 18px)); padding: 2px max(5vw, 18px) 8px }
+  .demo-card { flex: 0 0 min(62vw, 240px); scroll-snap-align: start }
+}

@@ -5,7 +5,7 @@ import { freeStretch } from './geometry'
 import { levelAbove, levelBelow, newStair, stairShape, storeyRise, underlayOf, type Stair } from './build/levels'
 import type { Finding } from './rules/rules'
 
-export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'stair' | 'label' | 'pan' | 'entrance'
+export type Tool = 'select' | 'wall' | 'trace' | 'room' | 'door' | 'window' | 'scale' | 'tape' | 'dim' | 'stair' | 'void' | 'label' | 'pan' | 'entrance'
 export type Focus = 'none' | 'scale' | 'walls' | 'openings' | 'rooms' | 'entrance'
 export type Sel =
   | { kind: 'wall'; id: string }
@@ -14,6 +14,7 @@ export type Sel =
   | { kind: 'room'; id: string }
   | { kind: 'dim'; id: string }
   | { kind: 'stair'; id: string }
+  | { kind: 'void'; id: string }
   | null
 
 interface Snap { p: Pt; kind: 'end' | 'wall' | 'align' | 'free'; guides: [Pt, Pt][] }
@@ -33,7 +34,7 @@ export class Editor {
   private img: HTMLImageElement
   private svg: SVGSVGElement
   private draft: SVGGElement
-  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } | { type: 'stair'; id: string; q0: Pt; x: number; y: number; moved: boolean } | { type: 'newstair'; a: Pt } = null
+  private drag: null | { type: 'pan'; x: number; y: number; tx: number; ty: number } | { type: 'wall'; a: Pt; sx: number; sy: number } | { type: 'room'; a: Pt } | { type: 'void'; a: Pt } | { type: 'end'; wallId: string; end: 'a' | 'b' } | { type: 'opening'; wallId: string; id: string } | { type: 'resize'; wallId: string; id: string; end: 'a' | 'b'; fixed: number } | { type: 'move'; wallId: string; q0: Pt; a: Pt; b: Pt; linked: { w: Wall; end: 'a' | 'b'; p: Pt }[]; moved: boolean } | { type: 'label'; id: string } | { type: 'stair'; id: string; q0: Pt; x: number; y: number; moved: boolean } | { type: 'newstair'; a: Pt } = null
   private scaleA: Pt | null = null
   /** tape measure: first end while measuring, and where the press started (a drag measures too) */
   private tapeA: Pt | null = null
@@ -251,6 +252,13 @@ export class Editor {
       parts.push(`<g class="lbl${on}" data-label="${l.id}" transform="translate(${l.p.x},${l.p.y})"><circle r="${5 * sw}" stroke-width="${1.5 * sw}" fill="${roomColor(l.type)}"/><text x="${8 * sw}" y="${4 * sw}" font-size="${fs}" stroke-width="${3 * sw}">${esc(l.name)}</text></g>`)
     }
     // stairs from this floor (UP), and those coming up from the floor below (DN, dashed)
+    // double-height voids: the open part of this floor, crossed through
+    parts.push('</g><g class="voids">')
+    for (const v of this.lv.voids ?? []) {
+      const on = this.sel?.kind === 'void' && this.sel.id === v.id ? ' on' : ''
+      const fs = 12 * sw
+      parts.push(`<g class="void${on}" data-void="${v.id}"><rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" stroke-width="${1.5 * sw}"/><path d="M${v.x} ${v.y}L${v.x + v.w} ${v.y + v.h}M${v.x + v.w} ${v.y}L${v.x} ${v.y + v.h}" stroke-width="${1 * sw}"/><text x="${v.x + v.w / 2}" y="${v.y + v.h / 2 - 6 * sw}" font-size="${fs}" stroke-width="${3 * sw}">VOID</text></g>`)
+    }
     parts.push('</g><g class="stairs">')
     for (const st of this.lv.stairs ?? []) parts.push(this.stairSvg(st, this.sel?.kind === 'stair' && this.sel.id === st.id))
     const bi = levelBelow(this.p, this.p.active)
@@ -339,6 +347,8 @@ export class Editor {
             this.drag = { type: 'move', wallId: hit.w.id, q0: q, a: { ...hit.w.a }, b: { ...hit.w.b }, linked: this.joinedEnds(hit.w), moved: false }
             return
           }
+          const vd = target.closest('[data-void]') as SVGElement | null
+          if (vd) { this.select({ kind: 'void', id: vd.dataset.void! }); return }
           const room = target.closest('[data-room]') as SVGElement | null
           if (room) { this.select({ kind: 'room', id: room.dataset.room! }); return }
           this.select(null)
@@ -365,6 +375,9 @@ export class Editor {
         }
         case 'room':
           this.drag = { type: 'room', a: this.snap(q).p }
+          return
+        case 'void':
+          this.drag = { type: 'void', a: this.snap(q).p }
           return
         case 'trace': {
           const w = this.traceAt(q)
@@ -487,7 +500,7 @@ export class Editor {
         this.apply()
       } else if (d.type === 'wall') {
         this.drawWallDraft(q, e.shiftKey, d.a)
-      } else if (d.type === 'room') {
+      } else if (d.type === 'room' || d.type === 'void') {
         this.drawRoomDraft(d.a, this.snap(q).p)
       } else if (d.type === 'end') {
         const w = this.wall(d.wallId)!
@@ -583,6 +596,10 @@ export class Editor {
         const b = this.snap(this.toPlan(e)).p
         this.draft.innerHTML = ''
         this.addRoom(d.a, b)
+      } else if (d.type === 'void') {
+        const b = this.snap(this.toPlan(e)).p
+        this.draft.innerHTML = ''
+        this.addVoid(d.a, b)
       } else if (d.type === 'move') {
         this.draft.innerHTML = ''
         if (d.moved) this.onChange('commit', 'Move wall')
@@ -707,6 +724,16 @@ export class Editor {
     this.lv.walls.push(w)
     this.onChange('commit', 'Draw wall')
     return w
+  }
+
+  /** Void tool: an opening in this floor over a double-height space below, railed on its open sides. */
+  private addVoid(a: Pt, b: Pt) {
+    const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y)
+    if (x1 - x0 < 0.6 || y1 - y0 < 0.6) return
+    const v = { id: uid('v'), x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    ;(this.lv.voids ??= []).push(v)
+    this.onChange('commit', 'Add void')
+    this.select({ kind: 'void', id: v.id })
   }
 
   /** Room tool: four walls around a rectangle (skipping sides an existing wall already covers) and a name tag. */
@@ -886,6 +913,12 @@ export class Editor {
       if (!l) return false
       l.p = { x: l.p.x + dx, y: l.p.y + dy }
       label = 'Move name'
+    } else if (s.kind === 'void') {
+      const v = (this.lv.voids ?? []).find((x) => x.id === s.id)
+      if (!v) return false
+      v.x += dx
+      v.y += dy
+      label = 'Move void'
     } else return false
     this.onChange('live')
     clearTimeout(this.nudgeTimer)

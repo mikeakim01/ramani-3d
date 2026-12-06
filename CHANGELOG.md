@@ -3,6 +3,35 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Demo buildings, interior finishes and the cutaway (6 December 2026)
+
+### Added
+- **Five demo buildings** on the start screen, each opening straight into 3D, furnished and finished:
+  - a two-storey villa;
+  - a four-storey apartment block (two flats a floor round a shared U stair);
+  - a mansion with a double-height great room under a glass-railed gallery;
+  - a three-storey townhouse;
+  - a bungalow with a stair up to a roof lounge and decked terrace.
+
+  They are drawn in code from rooms and doors (`demos.ts`): the walls, partitions, windows and names follow from the rooms. They can be edited like any plan and saved as a project file.
+- **Cutaway** in the 3D view: the roof lifts off and fades, then the walls drop to waist height, cut in red, so every room shows; tick again to close the building up. It plays by itself when a demo opens, and closes when you walk in. Ceiling lights hide while it is open.
+- **Interior finishes**: Classic (the original look), Dark luxe, Bright gallery and Warm modern, for the whole house from the 3D view, and room by room on the Rooms step.
+  - **Dark luxe**: matt black kitchen, grey marble island, dark oak, black track spots.
+  - **Bright gallery**: white walls, herringbone floor, black frames, a ring light, globe pendants.
+  - **Warm modern**: cream, light oak, stone and timber kitchen, warm cove lighting, brass pendants.
+
+  Modern finishes give the kitchen a stone island with stools and pendants, and pendants over dining tables. Terraces, balconies and roofs get timber decking.
+- **Double-height voids**: a Void tool on the Rooms step (O) cuts an opening in an upper floor. The slab gets the hole, a railing (black steel bars or glass) runs along every side not against a wall, and nothing is furnished over it.
+- **Stairs**: a railing (black steel bars or glass) along their open sides and round the hole above, and open timber treads instead of solid concrete.
+- **Wall heights per wall**: low parapets round a roof terrace.
+- **Environment Studio**: marble island with stools, three pendant lights, ring light, track spotlights and a fireplace wall.
+- Tests: `demos.test.ts` (6) and `tests/e2e/demos.py` (44).
+
+### Changed
+- Tall buildings are framed by their height as well as their width.
+- Open passages (no door leaf) keep only a walk-through clear of furniture, not a door swing.
+- Projects without a drawing (the demos) can open the plan steps; Detect again shows only when there is a drawing.
+
 ## Build screen fix on iPhone (6 December 2026)
 
 ### Fixed

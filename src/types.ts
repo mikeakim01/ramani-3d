@@ -1,3 +1,5 @@
+import type { FinishId } from './finish'
+
 /** Plan model. All geometry is in plan-image pixels; `scale` (metres per pixel) turns it into metres. */
 
 export interface Pt { x: number; y: number }
@@ -58,6 +60,8 @@ export interface Wall {
   openings: Opening[]
   /** build-up (build/walltypes.ts); none: the nearest by thickness */
   kind?: string
+  /** height of this wall, m, when it differs from its floor's (a parapet round a roof terrace) */
+  h?: number
 }
 
 export type RoomType = 'living' | 'bedroom' | 'kitchen' | 'dining' | 'bath' | 'office' | 'corridor' | 'garage' | 'store' | 'other'
@@ -82,6 +86,8 @@ export interface RoomLabel {
   p: Pt
   name: string
   type: RoomType
+  /** interior finish of this room, when it differs from the house's (finish.ts) */
+  finish?: FinishId
 }
 
 /** A room found by flood fill (derived, never stored). */

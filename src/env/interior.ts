@@ -362,6 +362,65 @@ function island(main: THREE.Material): Part[] {
   return k.parts()
 }
 
+/** a stone island, waterfall ends, with three stools on the overhang side */
+function islandStone(main: THREE.Material): Part[] {
+  const k = new Kit(), w = 2.4, d = 1.0, h = 0.92, t = 0.06
+  k.add(main, bx(w, t, d, 0, h - t, 0), bx(t, h - t, d, -w / 2 + t / 2, 0, 0), bx(t, h - t, d, w / 2 - t / 2, 0, 0))
+  k.add(F.black(), bx(w - 2 * t - 0.02, h - t - 0.12, d - 0.38, 0, 0.1, -0.17))
+  for (let i = 0; i < 3; i++) {
+    const x = -0.75 + i * 0.75
+    k.add(F.pillow(), cy(0.2, 0.2, 0.06, x, 0.66, d / 2 + 0.1, 20), bx(0.36, 0.26, 0.05, x, 0.72, d / 2 + 0.28))
+    k.add(F.leg(), cy(0.015, 0.015, 0.66, x - 0.14, 0, d / 2 + 0.1, 6), cy(0.015, 0.015, 0.66, x + 0.14, 0, d / 2 + 0.1, 6))
+  }
+  return k.parts()
+}
+
+/** glowing LED, always on (unlike lamps, which follow the time of day) */
+const led = () => mat('int-led', '#fff6e6', 0.3, { emissive: '#ffd9a0', ei: 1.4 })
+const CEIL = 2.8
+
+/** three pendants in a row, hung from a 2.8 m ceiling to about 1.8 m */
+function pendants(main: THREE.Material): Part[] {
+  const k = new Kit()
+  for (const x of [-0.75, 0, 0.75]) {
+    k.add(F.leg(), cy(0.004, 0.004, CEIL - 2.08, x, 2.08, 0, 4), cy(0.05, 0.05, 0.02, x, CEIL - 0.02, 0, 12))
+    k.add(main, clean(new THREE.CylinderGeometry(0.06, 0.15, 0.26, 20, 1, true).translate(x, 1.95, 0)))
+    k.flat(led(), cy(0.13, 0.13, 0.01, x, 1.82, 0, 20))
+  }
+  return k.parts()
+}
+
+/** a halo ring of light on three wires */
+function ringLight(main: THREE.Material): Part[] {
+  const k = new Kit(), r = 0.6, y = 2.05
+  k.add(main, clean(new THREE.TorusGeometry(r, 0.025, 10, 64).rotateX(Math.PI / 2).translate(0, y, 0)))
+  k.flat(led(), clean(new THREE.TorusGeometry(r, 0.012, 6, 64).rotateX(Math.PI / 2).translate(0, y - 0.022, 0)))
+  for (const a of [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]) k.add(F.leg(), cy(0.003, 0.003, CEIL - y, Math.cos(a) * r, y, Math.sin(a) * r, 4))
+  return k.parts()
+}
+
+/** a ceiling track with five spotlights angled down */
+function trackLight(main: THREE.Material): Part[] {
+  const k = new Kit(), L = 2.4
+  k.add(main, bx(L, 0.035, 0.035, 0, CEIL - 0.035, 0))
+  for (let i = 0; i < 5; i++) {
+    const x = -L / 2 + 0.2 + (L - 0.4) * (i / 4)
+    k.add(main, cy(0.045, 0.045, 0.17, x, CEIL - 0.24, 0, 16), bx(0.02, 0.06, 0.02, x, CEIL - 0.07, 0))
+    k.flat(led(), cy(0.038, 0.038, 0.008, x, CEIL - 0.245, 0, 16))
+  }
+  return k.parts()
+}
+
+/** a stone feature wall, floor to ceiling, with a long linear fire */
+function fireplace(main: THREE.Material): Part[] {
+  const k = new Kit(), w = 2.4, d = 0.45
+  k.add(main, bx(w, 0.45, d, 0, 0, 0), bx(w, CEIL - 1.05, d, 0, 1.05, 0), bx(0.3, 0.6, d, -w / 2 + 0.15, 0.45, 0), bx(0.3, 0.6, d, w / 2 - 0.15, 0.45, 0))
+  k.add(F.black(), bx(w - 0.6, 0.6, d - 0.12, 0, 0.45, -0.06))
+  k.flat(mat('int-fire', '#ff8a2a', 0.5, { emissive: '#ff6a10', ei: 2.2 }), bx(w - 0.9, 0.12, 0.08, 0, 0.47, 0.05))
+  k.flat(F.glass(), bx(w - 0.6, 0.58, 0.01, 0, 0.46, d / 2 - 0.01))
+  return k.parts()
+}
+
 // ------------------------------------------------------------------ bathroom
 
 function toilet(): Part[] {
@@ -502,6 +561,11 @@ const BUILDERS: Record<string, (main: THREE.Material) => Part[]> = {
   'int.cooker': cooker,
   'int.fridge': fridge,
   'int.island': island,
+  'int.islandstone': islandStone,
+  'int.pendants': pendants,
+  'int.ringlight': ringLight,
+  'int.tracklight': trackLight,
+  'int.fireplace': fireplace,
   'int.toilet': () => toilet(),
   'int.vanity': vanity,
   'int.shower': () => shower(),

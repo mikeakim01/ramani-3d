@@ -18,6 +18,9 @@ import { type Level, type Project } from './model'
 import { DEFAULTS, styleOf } from './types'
 import { inRoom, len, wallBounds } from './geometry'
 import { buildRoof, footprint, type RoofOpts, type RoofStyle } from './roof'
+import { finishOf, floorKey, type Finish, type FinishId, type FloorSpec } from './finish'
+import type { Railing, Void } from './model'
+import type { Wall } from './types'
 
 export interface BuildOptions {
   furniture: boolean
@@ -61,6 +64,7 @@ export class Viewer {
   private solids: Solid[] = []
   private center = new THREE.Vector3()
   private span = 10
+  private tall = 3
   private spawn = new THREE.Vector3()
   private yaw = 0
   private pitch = 0
@@ -68,7 +72,44 @@ export class Viewer {
   readonly walkInput = { f: 0, b: 0, l: 0, r: 0, tl: 0, tr: 0 }
   mode: 'orbit' | 'walk' = 'orbit'
   onModeChange?: (m: 'orbit' | 'walk') => void
-  private mats = makeMaterials()
+  private matsCache = new Map<FinishId, Mats>()
+  private mats: Mats = this.matsFor('classic')
+  private matsFor(id: FinishId): Mats {
+    let m = this.matsCache.get(id)
+    if (!m) { m = makeMaterials(finishOf(id)); this.matsCache.set(id, m) }
+    return m
+  }
+
+  // ---- cutaway: the roof lifts off and the walls drop to waist height
+  /** 0: whole building, 1: cut open */
+  private cutT = 0
+  private cutTarget = 0
+  private cutPlanes: { plane: THREE.Plane; base: number; top: number }[] = []
+  private clipMats: THREE.Material[] = []
+  private roofObj: THREE.Object3D | null = null
+  private roofMats: THREE.Material[] = []
+  private ceilingObjs: THREE.Object3D[] = []
+  /** height the walls are cut at, above each floor, m */
+  static readonly CUT = 1.15
+  onCutawayDone?: (on: boolean) => void
+  get cutaway() { return this.cutTarget === 1 }
+  /** open the building up (the roof lifts away, the walls drop to waist height), or close it again */
+  setCutaway(on: boolean, animate = true) {
+    this.cutTarget = on ? 1 : 0
+    if (!animate) { this.cutT = this.cutTarget; this.applyCut() }
+  }
+  private applyCut() {
+    const t = this.cutT
+    const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
+    const roofT = ease(t / 0.5), wallT = ease((t - 0.3) / 0.7)
+    for (const c of this.cutPlanes) c.plane.constant = c.base + (wallT > 0 ? c.top + 0.6 + (Viewer.CUT - c.top - 0.6) * wallT : 1e5)
+    if (this.roofObj) {
+      this.roofObj.position.y = roofT * (this.span * 0.35 + 3)
+      this.roofObj.visible = roofT < 0.999
+      for (const m of this.roofMats) { m.opacity = 1 - roofT; m.transparent = roofT > 0; m.depthWrite = roofT < 0.5 }
+    }
+    for (const o of this.ceilingObjs) o.visible = wallT <= 0
+  }
   private underlayTex: THREE.Texture | null = null
   private underlaySrc = ''
   private raf = 0
@@ -123,6 +164,7 @@ export class Viewer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.localClippingEnabled = true
     this.renderer.setClearColor(0x000000, 0)
     el.appendChild(this.renderer.domElement)
     this.labelsEl = document.createElement('div')
@@ -216,6 +258,15 @@ export class Viewer {
     this.levelSolids = new Map()
     this.stepsWorld = []
     this.levelY = new Map()
+    this.clipMats.forEach((m) => m.dispose())
+    this.clipMats = []
+    this.cutPlanes = []
+    this.roofMats.forEach((m) => m.dispose())
+    this.roofMats = []
+    this.roofObj = null
+    this.ceilingObjs = []
+    const fin = finishOf(p.finish)
+    this.mats = this.matsFor(fin.id)
     const order = levelsByHeight(p).filter((i) => p.levels[i].walls.length)
     if (!order.length) return
     const ground = order[0], top = order[order.length - 1]
@@ -231,6 +282,10 @@ export class Viewer {
     const Z = (py: number) => (py - cy) * s
     const sizeX = (x1 - x0) * s, sizeZ = (y1 - y0) * s
     this.span = Math.max(sizeX, sizeZ, 4)
+    // tall buildings: frame their height too, and look at their middle
+    const tall = Math.max(...order.map((i) => p.levels[i].elevation + p.levels[i].wallHeight))
+    this.tall = tall
+    this.center.set(0, Math.max(0, tall * 0.42 - 1.2), 0)
     let entranceLabel: THREE.Vector3 | null = null
     this.spawnYaw = null
     this.front.set(0.45, 0, 1).normalize()
@@ -239,6 +294,16 @@ export class Viewer {
     const buildLevel = (li: number, lvRooms: Room[], target: THREE.Group) => {
     const lv = p.levels[li]
     const H = lv.wallHeight
+    const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e5)
+    this.cutPlanes.push({ plane, base: lv.elevation, top: Math.max(H, ...lv.walls.map((w) => w.h ?? 0)) })
+    const clipCache = new Map<THREE.Material, THREE.Material>()
+    const clip = (m: THREE.Material) => {
+      let c = clipCache.get(m)
+      if (!c) { c = m.clone(); c.clippingPlanes = [plane]; c.clipShadows = true; clipCache.set(m, c); this.clipMats.push(c) }
+      return c
+    }
+    const railG: THREE.BufferGeometry[] = []
+    const railGlassG: THREE.BufferGeometry[] = []
     const solids: Solid[] = []
     this.levelSolids.set(li, solids)
     const wallG: THREE.BufferGeometry[] = []
@@ -255,6 +320,7 @@ export class Viewer {
         const L = len(w) * s
         if (L < 0.05) continue
         const t = Math.max(0.08, w.t * s)
+        const H = w.h ?? lv.wallHeight
         const ax = X(w.a.x), az = Z(w.a.y)
         const th = Math.atan2(Z(w.b.y) - az, X(w.b.x) - ax)
         const c = Math.cos(th), sn = Math.sin(th)
@@ -365,50 +431,112 @@ export class Viewer {
         piece(u, L, 0, H, true)
       }
     const add = (gs: THREE.BufferGeometry[], m: THREE.Material, cast = true) => {
-      if (!gs.length) return
+      if (!gs.length) return null
       const mesh = new THREE.Mesh(mergeGeometries(gs), m)
       mesh.castShadow = cast
       mesh.receiveShadow = true
       target.add(mesh)
       gs.forEach((g) => g.dispose())
+      return mesh
     }
-    add(wallG, this.mats.wall)
-    add(capG, this.mats.cap)
-    add(frameG, this.mats.frame)
-    add(doorG, this.mats.door)
-    add(glassG, this.mats.glass, false)
-    add(mainDoorG, this.mats.mainDoor)
+    // walls and what is in them can be cut away; the cut shows as a solid red section
+    const walls = add(wallG, clip(this.mats.wall))
+    if (walls) {
+      const sec = new THREE.Mesh(walls.geometry, clip(this.mats.section))
+      sec.name = 'section'
+      target.add(sec)
+    }
+    add(capG, clip(this.mats.cap))
+    add(frameG, clip(this.mats.frame))
+    add(doorG, clip(this.mats.door))
+    add(glassG, clip(this.mats.glass), false)
+    add(mainDoorG, clip(this.mats.mainDoor))
     add(entryG, this.mats.slab)
-    add(canopyG, this.mats.cap)
-    add(glowG, this.mats.glow, false)
+    add(canopyG, clip(this.mats.cap))
+    add(glowG, clip(this.mats.glow), false)
     add(matG, this.mats.dark, false)
 
     // floors per room type, world-space UVs so patterns line up across tiles
-    const byType = new Map<RoomType, THREE.BufferGeometry[]>()
+    const voids = lv.voids ?? []
+    const finOfRoom = (r: Room) => lv.labels.find((l) => l.id === r.labelId)?.finish ?? fin.id
+    const byType = new Map<string, { gs: THREE.BufferGeometry[]; m: THREE.Material }>()
     for (const r of lvRooms) {
-      for (const q of r.rects) {
+      const rm = this.matsFor(finOfRoom(r))
+      const fm = rm.floor(r.type, r.name)
+      const key = `${fm.uuid}`
+      for (const q0 of r.rects) for (const q of minusVoids(q0, voids)) {
         const g = box(q.w * s, 0.03, q.h * s, X(q.x + q.w / 2), 0.015, Z(q.y + q.h / 2), 0)
-        worldUV(g, floorTile(r.type))
-        if (!byType.has(r.type)) byType.set(r.type, [])
-        byType.get(r.type)!.push(g)
+        worldUV(g, rm.floorTile(r.type, r.name))
+        if (!byType.has(key)) byType.set(key, { gs: [], m: fm })
+        byType.get(key)!.gs.push(g)
       }
     }
-    for (const [type, gs] of byType) add(gs, this.mats.floor(type), false)
+    for (const { gs, m } of byType.values()) add(gs, m, false)
+
+    // double-height voids: a railing on every side not against a wall
+    for (const v of voids) {
+      const kind = v.rail ?? 'steel'
+      const P = [{ x: v.x, y: v.y }, { x: v.x + v.w, y: v.y }, { x: v.x + v.w, y: v.y + v.h }, { x: v.x, y: v.y + v.h }]
+      for (let k = 0; k < 4; k++) {
+        const a = P[k], b = P[(k + 1) % 4]
+        if (alongWall(a, b, lv.walls)) continue
+        if (kind !== 'none') railing({ x: X(a.x), z: Z(a.y), y: 0 }, { x: X(b.x), z: Z(b.y), y: 0 }, kind, railG, railGlassG)
+        solids.push(segSolid(X(a.x), Z(a.y), X(b.x), Z(b.y)))
+      }
+    }
 
     // stairs up from this floor: solid concrete steps, and walkable
     const rise = storeyRise(p, li)
     const stepG: THREE.BufferGeometry[] = []
+    const treadG: THREE.BufferGeometry[] = []
     for (const st of lv.stairs ?? []) {
       const sh = stairShape(st, rise)
       for (const q of sh.steps) {
         const pts = q.corners.map((c) => new THREE.Vector2(X(c.x), -Z(c.y)))
-        const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: q.top, bevelEnabled: false })
+        // open stairs: a 5 cm timber tread at each step's height; solid: concrete from the floor up
+        const open = st.open && q.top > 0.06
+        const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: open ? 0.05 : q.top, bevelEnabled: false })
         g.rotateX(-Math.PI / 2)
-        stepG.push(g)
+        if (open) g.translate(0, q.top - 0.05, 0)
+        ;(open ? treadG : stepG).push(g)
         this.stepsWorld.push({ level: li, poly: q.corners.map((c) => ({ x: X(c.x), z: Z(c.y) })), y: lv.elevation + q.top })
+      }
+      if (st.rail && st.rail !== 'none') {
+        // a sloping handrail with balusters along each open side of each flight
+        const sides = new Map<string, { a: THREE.Vector3; b: THREE.Vector3 }[]>()
+        sh.steps.forEach((q) => {
+          const c = q.corners
+          for (const [i, j] of [[0, 1], [2, 3]] as const) {
+            if (alongWall(c[i], c[j], lv.walls)) continue
+            const dx = c[j].x - c[i].x, dy = c[j].y - c[i].y
+            const key = `${Math.round(Math.atan2(dy, dx) * 10)}:${i}`
+            const e = { a: new THREE.Vector3(X(c[i].x), q.top, Z(c[i].y)), b: new THREE.Vector3(X(c[j].x), q.top, Z(c[j].y)) }
+            if (!sides.has(key)) sides.set(key, [])
+            sides.get(key)!.push(e)
+          }
+        })
+        for (const edges of sides.values()) stairRail(edges, st.rail, railG, railGlassG)
       }
     }
     add(stepG, this.mats.slab)
+    add(treadG, this.mats.tread)
+    // the stair coming up from the floor below: guard its hole, except where it arrives and along walls
+    const below = levelBelow(p, li)
+    if (below !== undefined) for (const st of p.levels[below].stairs ?? []) {
+      if (!st.rail || st.rail === 'none') continue
+      const sh = stairShape(st, storeyRise(p, below))
+      const end = sh.path[sh.path.length - 1]
+      const ring = sh.outline
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length]
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
+        if (Math.hypot(mx - end.x, my - end.y) < st.width * 0.75 || alongWall(a, b, lv.walls)) continue
+        railing({ x: X(a.x), z: Z(a.y), y: 0 }, { x: X(b.x), z: Z(b.y), y: 0 }, st.rail, railG, railGlassG)
+        solids.push(segSolid(X(a.x), Z(a.y), X(b.x), Z(b.y)))
+      }
+    }
+    add(railG, this.mats.rail)
+    add(railGlassG, this.mats.glass, false)
 
     if (o.furniture) {
       const blockers = blockersOf(lv, X, Z, s)
@@ -420,7 +548,18 @@ export class Viewer {
         const r = Math.max(...q.corners.map((k) => Math.hypot(k.x - c.x, k.y - c.y))) * s
         blockers.push({ x: X(c.x), z: Z(c.y), r: r + 0.15, tallOnly: false })
       }
-      for (const z of furnitureZones(lv, lvRooms)) furnish(target, z, X, Z, s, this.mats, blockers, lv.elevation)
+      // nothing stands over a void
+      for (const v of voids) for (let x = v.x + 0.2; x < v.x + v.w; x += 0.4) for (let y = v.y + 0.2; y < v.y + v.h; y += 0.4) blockers.push({ x: X(x), z: Z(y), r: 0.3, tallOnly: false })
+      for (const z of furnitureZones(lv, lvRooms)) {
+        const zf = finishOf(z.finish ?? fin.id)
+        const zone = furnish(target, z, X, Z, s, this.matsFor(zf.id), blockers, lv.elevation, zf, H)
+        // lights on the ceiling: cove strips, track spots, a ring light
+        if (!voids.some((v) => overlaps(v, z))) {
+          const fit = fittings(z, X, Z, s, this.matsFor(zf.id), zf, H)
+          if (fit) { (zone ?? target).add(fit); this.ceilingObjs.push(fit) }
+        }
+        zone?.traverse((o) => { if (o.userData.ceiling) this.ceilingObjs.push(o) })
+      }
     }
 
     // with a roof on, room names would float over it
@@ -478,6 +617,7 @@ export class Viewer {
         const t = lv.slab ?? SLAB
         const below = levelBelow(p, li)
         const holes = below === undefined ? [] : (p.levels[below].stairs ?? []).map((st) => stairShape(st, storeyRise(p, below)).outline)
+        for (const v of lv.voids ?? []) holes.push([{ x: v.x, y: v.y }, { x: v.x + v.w, y: v.y }, { x: v.x + v.w, y: v.y + v.h }, { x: v.x, y: v.y + v.h }])
         for (const ring of footprintRings(lv.walls)) {
           const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(X(q.x), -Z(q.y))))
           for (const h of holes) shape.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(X(q.x), -Z(q.y)))))
@@ -491,9 +631,15 @@ export class Viewer {
       }
       if (li === top && o.roof !== 'none') {
         const rects = footprint(lv, lvRooms, X, Z)
-        const roof = buildRoof(rects, o.roof, H, { roof: this.mats.roof, wall: this.mats.gable, fascia: this.mats.wall }, o.roofOpts)
+        const rm = { roof: this.mats.roof.clone(), wall: this.mats.gable.clone(), fascia: this.mats.wall.clone() }
+        this.roofMats.push(rm.roof, rm.wall, rm.fascia)
+        const roof = buildRoof(rects, o.roof, H, rm, o.roofOpts)
         roof.visible = o.upTo === undefined || o.upTo === top
-        g.add(roof)
+        const holder = new THREE.Group()
+        holder.name = 'roof'
+        holder.add(roof)
+        g.add(holder)
+        if (roof.visible) this.roofObj = holder
       }
       if (li === ground) entranceLabel = this.entranceLabelAt ?? entranceLabel
     }
@@ -518,6 +664,7 @@ export class Viewer {
 
     if (this.envData && this.envOn) this.applyEnv()
     else this.studioLight()
+    this.applyCut()
 
     // walk spawn: middle of the biggest room on the ground floor
     const gRooms = ground === p.active ? rooms : findRooms(planOfLevel(p.levels[ground], underlayOf(p, p.levels[ground])))
@@ -925,9 +1072,10 @@ export class Viewer {
 
   private placeOrbit() {
     const aspect = this.camera.aspect || 1.6
-    const d = (this.span * 0.95 + 2.5) * (aspect < 1.25 ? Math.min(2.4, (1.25 / aspect) ** 0.9) : 1)
+    const sp = Math.max(this.span, this.tall * 1.4)
+    const d = (sp * 0.95 + 2.5) * (aspect < 1.25 ? Math.min(2.4, (1.25 / aspect) ** 0.9) : 1)
     const f = this.front, side = new THREE.Vector3(-f.z, 0, f.x)
-    this.camera.position.set(f.x * d * 0.95 + side.x * d * 0.45, d * 0.75, f.z * d * 0.95 + side.z * d * 0.45)
+    this.camera.position.set(f.x * d * 0.95 + side.x * d * 0.45, d * 0.75 + this.center.y * 0.5, f.z * d * 0.95 + side.z * d * 0.45)
     this.controls.target.copy(this.center)
     this.controls.update()
     this.lastTouch = performance.now()
@@ -984,8 +1132,16 @@ export class Viewer {
 
   private tick() {
     const now = performance.now()
-    const dt = Math.min(0.05, (now - this.last) / 1000)
+    const raw = (now - this.last) / 1000
+    const dt = Math.min(0.05, raw)
     this.last = now
+    if (this.cutT !== this.cutTarget) {
+      // by the clock, so the cut takes 1.8 s however slowly frames come
+      const step = Math.min(0.3, raw) / 1.8
+      this.cutT = this.cutTarget > this.cutT ? Math.min(this.cutTarget, this.cutT + step) : Math.max(this.cutTarget, this.cutT - step)
+      this.applyCut()
+      if (this.cutT === this.cutTarget) this.onCutawayDone?.(this.cutTarget === 1)
+    }
     if (this.mode === 'orbit') {
       this.controls.autoRotate = this.turntable && now - this.lastTouch > 5000
       this.controls.update()
@@ -1139,8 +1295,6 @@ function worldUV(g: THREE.BufferGeometry, tile: number) {
   uv.needsUpdate = true
 }
 
-const floorTile = (t: RoomType) => (t === 'bath' || t === 'kitchen' ? 1.2 : t === 'garage' || t === 'store' ? 3 : 2.4)
-
 function canvasTex(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 256) {
   const c = document.createElement('canvas')
   c.width = c.height = n
@@ -1152,7 +1306,98 @@ function canvasTex(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 2
   return t
 }
 
-function makeMaterials() {
+/** a seeded random, so a finish looks the same every time */
+function rng(seed: number) {
+  let a = seed >>> 0
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+
+/** marble: a soft cloudy base with fine veins, tiling seamlessly */
+function marbleTex(base: string, vein: string, seed = 7) {
+  return canvasTex((g, n) => {
+    const r = rng(seed)
+    g.fillStyle = base
+    g.fillRect(0, 0, n, n)
+    for (let i = 0; i < 60; i++) {
+      const x = r() * n, y = r() * n, rad = 20 + r() * 70
+      for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) {
+        const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad)
+        grd.addColorStop(0, `rgba(${r() < 0.5 ? '255,255,255' : '0,0,0'},0.05)`)
+        grd.addColorStop(1, 'rgba(0,0,0,0)')
+        g.fillStyle = grd
+        g.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2)
+      }
+    }
+    g.strokeStyle = vein
+    g.lineCap = 'round'
+    for (let v = 0; v < 9; v++) {
+      let x = r() * n, y = r() * n, a = r() * Math.PI
+      const pts: [number, number][] = [[x, y]]
+      for (let k = 0; k < 40; k++) { a += (r() - 0.5) * 0.7; x += Math.cos(a) * 9; y += Math.sin(a) * 9; pts.push([x, y]) }
+      g.lineWidth = v < 3 ? 1.6 : 0.8
+      g.globalAlpha = v < 3 ? 0.75 : 0.45
+      for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) {
+        g.beginPath()
+        pts.forEach(([px, py], k) => (k ? g.lineTo(px + ox, py + oy) : g.moveTo(px + ox, py + oy)))
+        g.stroke()
+      }
+    }
+    g.globalAlpha = 1
+  }, 512)
+}
+
+function floorTex(f: FloorSpec, seed = 3) {
+  const r = rng(seed)
+  const pick = () => f.colours[Math.floor(r() * f.colours.length)]
+  switch (f.kind) {
+    case 'marble': return marbleTex(f.colours[0], f.line, seed)
+    case 'tile': return canvasTex((g, n) => {
+      g.fillStyle = f.colours[0]
+      g.fillRect(0, 0, n, n)
+      g.fillStyle = f.line
+      for (let i = 0; i < 4; i++) { g.fillRect((i * n) / 4, 0, 2, n); g.fillRect(0, (i * n) / 4, n, 2) }
+    })
+    case 'conc': return canvasTex((g, n) => {
+      g.fillStyle = f.colours[0]
+      g.fillRect(0, 0, n, n)
+      for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '255,255,255' : '0,0,0'},0.05)`; g.fillRect(r() * n, r() * n, 3, 3) }
+    })
+    case 'herring': return canvasTex((g, n) => {
+      // chevron columns of short planks, slanting one way then the other
+      const cols = 4, rows = 8, cw = n / cols, rh = n / rows
+      for (let c = 0; c < cols; c++) {
+        const dir = c % 2 ? -1 : 1
+        for (let k = -2; k < rows + 2; k++) {
+          const x0 = c * cw, y0 = k * rh + (dir < 0 ? cw : 0)
+          g.beginPath()
+          g.moveTo(x0, y0); g.lineTo(x0 + cw, y0 + dir * cw); g.lineTo(x0 + cw, y0 + dir * cw + rh); g.lineTo(x0, y0 + rh); g.closePath()
+          g.fillStyle = pick()
+          g.fill()
+          g.strokeStyle = f.line
+          g.lineWidth = 1.5
+          g.stroke()
+        }
+      }
+    }, 512)
+    default: return canvasTex((g, n) => {
+      // planks in staggered rows (decks: narrower boards with dark gaps)
+      const rows = f.kind === 'deck' ? 10 : 6
+      for (let row = 0; row < rows; row++) {
+        const off = (row * 0.37 * n) % n
+        for (let k = -2; k < 3; k++) {
+          g.fillStyle = f.colours[(row * 3 + k + 6) % f.colours.length]
+          g.fillRect(off + k * n * 0.5, (row * n) / rows, n * 0.5, n / rows)
+          g.fillStyle = f.line
+          g.fillRect(off + k * n * 0.5, (row * n) / rows, 1.5, n / rows)
+        }
+        g.fillStyle = f.line
+        g.fillRect(0, (row * n) / rows, n, f.kind === 'deck' ? 3 : 1.5)
+      }
+    })
+  }
+}
+
+function makeMaterials(f: Finish) {
   // corrugated iron sheet (mabati), charcoal, ridges running down the slope
   const corrugated = canvasTex((g, n) => {
     const grd = g.createLinearGradient(0, 0, n, 0)
@@ -1160,69 +1405,56 @@ function makeMaterials() {
     g.fillStyle = grd
     g.fillRect(0, 0, n, n)
   })
-  const wood = canvasTex((g, n) => {
-    const cols = ['#b98a5e', '#c49668', '#ad7f55', '#bf9063', '#b58658', '#c79b6c']
-    const rows = 6
-    for (let r = 0; r < rows; r++) {
-      const off = (r * 0.37 * n) % n
-      // planks from one width left of the row offset, so every row is fully covered
-      for (let k = -2; k < 3; k++) {
-        g.fillStyle = cols[(r * 3 + k + 6) % cols.length]
-        g.fillRect(off + k * n * 0.5, (r * n) / rows, n * 0.5, n / rows)
-        g.fillStyle = 'rgba(60,35,15,0.35)'
-        g.fillRect(off + k * n * 0.5, (r * n) / rows, 1.5, n / rows)
-      }
-      g.fillStyle = 'rgba(60,35,15,0.3)'
-      g.fillRect(0, (r * n) / rows, n, 1.5)
-    }
-  })
-  const tile = (base: string, line: string) =>
-    canvasTex((g, n) => {
-      g.fillStyle = base
-      g.fillRect(0, 0, n, n)
-      g.fillStyle = line
-      for (let i = 0; i < 4; i++) { g.fillRect((i * n) / 4, 0, 2, n); g.fillRect(0, (i * n) / 4, n, 2) }
-    })
-  const conc = canvasTex((g, n) => {
-    g.fillStyle = '#a9aca8'
-    g.fillRect(0, 0, n, n)
-    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,0,0'},0.05)`; g.fillRect(Math.random() * n, Math.random() * n, 3, 3) }
-  })
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.8, ...o })
-  const floors: Partial<Record<RoomType, THREE.Material>> = {}
-  const floorFor = (t: RoomType) => {
-    if (floors[t]) return floors[t]!
-    let m: THREE.Material
-    if (t === 'bath') m = std({ map: tile('#dfe7ea', '#b9c6cb'), roughness: 0.35 })
-    else if (t === 'kitchen') m = std({ map: tile('#ece7de', '#c9c0b0'), roughness: 0.45 })
-    else if (t === 'garage' || t === 'store') m = std({ map: conc, roughness: 0.9 })
-    else if (t === 'corridor') m = std({ map: tile('#e6e1d7', '#cfc8ba'), roughness: 0.5 })
-    else if (t === 'other') m = std({ color: 0xe3e0d8, roughness: 0.7 })
-    else m = std({ map: wood, roughness: 0.55 })
-    return (floors[t] = m)
+  const stone = (c: { colour: string; vein?: string }, rough = 0.25, seed = 11) => (c.vein ? std({ map: marbleTex(c.colour, c.vein, seed), roughness: rough }) : std({ color: c.colour, roughness: 0.45 }))
+  const floors = new Map<string, THREE.Material>()
+  const classic = f.id === 'classic'
+  const floorFor = (t: RoomType, name = '') => {
+    const key = floorKey(t, name)
+    // the classic look keeps its plain floor for unnamed kinds of space
+    const k = classic && t === 'other' && key !== 'terrace' ? 'plain' : key
+    let m = floors.get(k)
+    if (!m) {
+      const spec = f.floors[key]
+      m = k === 'plain' ? std({ color: 0xe3e0d8, roughness: 0.7 }) : std({ map: floorTex(spec, k.length * 7 + 1), roughness: spec.rough })
+      floors.set(k, m)
+    }
+    return m
   }
+  const floorTile = (t: RoomType, name = '') => f.floors[floorKey(t, name)].tile
   return {
-    wall: std({ color: 0xf4f2ec, roughness: 0.92 }),
+    wall: std({ color: f.wall, roughness: 0.92 }),
     cap: std({ color: 0xd40000, roughness: 0.45 }),
-    mainDoor: std({ color: 0x1c1d20, roughness: 0.35, metalness: 0.3 }),
+    /** the cut through a wall, seen in the cutaway */
+    section: new THREE.MeshBasicMaterial({ color: 0xc8102e, side: THREE.BackSide }),
+    mainDoor: std({ color: f.mainDoor, roughness: 0.35, metalness: 0.3 }),
     glow: new THREE.MeshBasicMaterial({ color: 0xff2a1a }),
-    frame: std({ color: 0x3a3d42, roughness: 0.5, metalness: 0.2 }),
-    door: std({ color: 0x8a5a36, roughness: 0.6 }),
+    frame: std({ color: f.frame, roughness: 0.5, metalness: 0.2 }),
+    door: std({ color: f.door, roughness: 0.6 }),
     glass: new THREE.MeshStandardMaterial({ color: 0xa8cde6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false }),
     slab: std({ color: 0xbfc2bd, roughness: 0.95 }),
     roof: std({ map: corrugated, color: 0xffffff, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }),
-    gable: std({ color: 0xf4f2ec, roughness: 0.92, side: THREE.DoubleSide }),
+    gable: std({ color: f.wall, roughness: 0.92, side: THREE.DoubleSide }),
     floor: floorFor,
-    fabric: std({ color: 0x5d6b7a, roughness: 0.95 }),
-    fabricWarm: std({ color: 0xc9b79c, roughness: 0.95 }),
-    linen: std({ color: 0xf3f1ea, roughness: 0.9 }),
-    timber: std({ color: 0x8b6a4c, roughness: 0.6 }),
+    floorTile,
+    fabric: std({ color: f.fabric, roughness: 0.95 }),
+    fabricWarm: std({ color: f.fabricWarm, roughness: 0.95 }),
+    linen: std({ color: f.linen, roughness: 0.9 }),
+    timber: std({ color: f.timber, roughness: 0.6 }),
     white: std({ color: 0xf7f7f5, roughness: 0.3 }),
-    dark: std({ color: 0x2c2f34, roughness: 0.5 }),
+    dark: std({ color: f.dark, roughness: 0.5 }),
     steel: std({ color: 0xc8ccd0, roughness: 0.3, metalness: 0.6 }),
-    rug: std({ color: 0xb4532a, roughness: 1 }),
+    rug: std({ color: f.rug, roughness: 1 }),
     car: std({ color: 0x2f5e9e, roughness: 0.35, metalness: 0.4 }),
     plant: std({ color: 0x3f7a45, roughness: 0.9 }),
+    cabinet: std({ color: f.cabinet, roughness: classic ? 0.3 : 0.55 }),
+    counter: classic ? std({ color: f.counter.colour, roughness: 0.5 }) : stone(f.counter, 0.25, 5),
+    island: classic ? std({ color: f.island.colour, roughness: 0.6 }) : stone(f.island, 0.3, 9),
+    tread: std({ color: f.tread, roughness: 0.55 }),
+    rail: std({ color: f.rail, roughness: 0.4, metalness: 0.5 }),
+    shade: std({ color: f.pendants === 'brass' ? 0xb08d57 : f.pendants === 'globe' ? 0xf4efe6 : 0x161618, roughness: 0.35, metalness: f.pendants === 'brass' ? 0.8 : 0.3 }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0xfff6e6, emissive: 0xffd9a0, emissiveIntensity: 1.6, roughness: 0.3 }),
+    cove: new THREE.MeshBasicMaterial({ color: 0xffd7a1 }),
   }
 }
 type Mats = ReturnType<typeof makeMaterials>
@@ -1230,9 +1462,10 @@ type Mats = ReturnType<typeof makeMaterials>
 // ---------------------------------------------------------------------------
 // Furniture
 
-interface Zone { x: number; y: number; w: number; h: number; type: RoomType; name: string }
+interface Zone { x: number; y: number; w: number; h: number; type: RoomType; name: string; finish?: FinishId }
 interface Blocker { x: number; z: number; r: number; tallOnly: boolean }
-interface Item { u: number; v: number; su: number; sv: number; h: number; mat: keyof Mats | 'glass'; y0?: number; key?: boolean }
+type MatKey = Exclude<keyof Mats, 'floor' | 'floorTile'>
+interface Item { u: number; v: number; su: number; sv: number; h: number; mat: MatKey; y0?: number; key?: boolean; shape?: 'box' | 'cyl' | 'sphere'; ceil?: boolean; grp?: string }
 
 /**
  * Where furniture goes: each room's largest rectangle, or — in an open-plan space with several
@@ -1248,7 +1481,7 @@ function furnitureZones(p: Level, rooms: Room[]): Zone[] {
     const inside = p.labels.filter((l) => inRoom(r, l.p))
     const named = inside.filter((l) => l.type !== 'corridor' && l.type !== 'other')
     if (named.length < 2) {
-      zones.push({ ...big, type: r.type, name: r.name })
+      zones.push({ ...big, type: r.type, name: r.name, finish: p.labels.find((l) => l.id === r.labelId)?.finish })
       continue
     }
     // open plan: grid over the room; each cell belongs to its nearest name (corridors count as sites
@@ -1279,7 +1512,7 @@ function furnitureZones(p: Level, rooms: Room[]): Zone[] {
         if (j0 > 0 && rowOk(j0 - 1)) { j0--; grew = true }
         if (j1 < H - 1 && rowOk(j1 + 1)) { j1++; grew = true }
       }
-      zones.push({ x: x0 + i0 * cell, y: y0 + j0 * cell, w: (i1 - i0 + 1) * cell, h: (j1 - j0 + 1) * cell, type: l.type, name: l.name })
+      zones.push({ x: x0 + i0 * cell, y: y0 + j0 * cell, w: (i1 - i0 + 1) * cell, h: (j1 - j0 + 1) * cell, type: l.type, name: l.name, finish: l.finish })
     }
   }
   return zones
@@ -1295,7 +1528,7 @@ function blockersOf(p: Level, X: (v: number) => number, Z: (v: number) => number
     for (const o of w.openings) {
       const px = w.a.x + ux * o.at, py = w.a.y + uy * o.at
       out.push(o.kind === 'door'
-        ? { x: X(px), z: Z(py), r: o.w * s * 0.95 + 0.05, tallOnly: false }
+        ? { x: X(px), z: Z(py), r: o.style === 'opening' ? Math.min(o.w * s * 0.95 + 0.05, 0.75) : o.w * s * 0.95 + 0.05, tallOnly: false }
         : { x: X(px), z: Z(py), r: (o.w * s) / 2 + 0.35, tallOnly: true })
     }
   }
@@ -1303,10 +1536,23 @@ function blockersOf(p: Level, X: (v: number) => number, Z: (v: number) => number
 }
 
 /** Furniture for one zone, in zone-local units: u along the long side, v across, from the centre. */
-function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
+function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish = finishOf('classic'), H = 2.8): Item[] {
   const e = 0.1
   const items: Item[] = []
+  const modern = f.id !== 'classic'
   const put = (u: number, v: number, su: number, sv: number, h: number, mat: Item['mat'], y0 = 0) => items.push({ u, v, su, sv, h, mat, y0 })
+  /** a pendant light hanging from the ceiling: cable, shade, glowing underside */
+  const pendant = (u: number, v: number, drop: number) => {
+    if (f.pendants === 'none') return
+    const y = H - drop
+    const globe = f.pendants === 'globe'
+    items.push({ u, v, su: 0.008, sv: 0.008, h: drop - 0.2, mat: 'dark', y0: y + 0.2, ceil: true })
+    if (globe) items.push({ u, v, su: 0.26, sv: 0.26, h: 0.26, mat: 'lamp', y0: y - 0.05, shape: 'sphere', ceil: true })
+    else {
+      items.push({ u, v, su: f.pendants === 'brass' ? 0.34 : 0.16, sv: 0, h: 0.2, mat: 'shade', y0: y, shape: 'cyl', ceil: true })
+      items.push({ u, v, su: f.pendants === 'brass' ? 0.3 : 0.13, sv: 0, h: 0.015, mat: 'lamp', y0: y - 0.005, shape: 'cyl', ceil: true })
+    }
+  }
   const area = LU * LV
   if (/laundry|dobi|utility/i.test(name) && LU >= 1.2 && LV >= 1) {
     const x = -LU / 2 + e + 0.32
@@ -1360,6 +1606,7 @@ function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
         put(su, sv * 0.72, 0.44, 0.42, 0.45, 'fabricWarm')
         put(su, sv * 0.93, 0.44, 0.05, 0.9, 'fabricWarm')
       }
+      if (modern) for (let i = 0; i < seats; i++) pendant(-tl / 2 + step * (i + 0.5), 0, 1.1)
       break
     }
     case 'kitchen': {
@@ -1370,13 +1617,31 @@ function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
       const start = -LU / 2 + e + 0.75
       for (let i = 0; i < n; i++) {
         const u = start + 0.3 + i * 0.6
-        put(u, LV / 2 - e - 0.3, 0.6, 0.6, 0.88, 'white')
-        put(u, LV / 2 - e - 0.3, 0.6, 0.62, 0.04, 'dark', 0.88)
-        put(u, LV / 2 - e - 0.17, 0.6, 0.35, 0.7, 'white', 1.5)
+        put(u, LV / 2 - e - 0.3, 0.6, 0.6, 0.88, 'cabinet')
+        put(u, LV / 2 - e - 0.3, 0.6, 0.62, 0.04, 'counter', 0.88)
+        put(u, LV / 2 - e - 0.17, 0.6, 0.35, 0.7, 'cabinet', 1.5)
         if (i === 1) put(u, LV / 2 - e - 0.3, 0.5, 0.45, 0.02, 'steel', 0.92)
       }
       put(-LU / 2 + e + 0.36, LV / 2 - e - 0.36, 0.7, 0.7, 1.85, 'steel')
-      if (LV > 3 && LU > 2.8) put(0.2, -0.3, Math.min(1.6, LU - 1.6), 0.8, 0.9, 'timber')
+      if (LV > 3 && LU > 2.8) {
+        const iw = Math.min(modern ? 2.4 : 1.6, LU - 1.6)
+        if (!modern) put(0.2, -0.3, iw, 0.8, 0.9, 'island')
+        else {
+          // a stone island with an overhang, three stools, pendants above
+          // one set: if the island can't go in, its stools and lights don't either
+          const from = items.length
+          put(0.2, -0.2, iw, 0.7, 0.86, 'island')
+          put(0.2, -0.32, iw + 0.06, 1.0, 0.06, 'island', 0.86)
+          const n = Math.max(2, Math.min(4, Math.floor(iw / 0.6)))
+          for (let k = 0; k < n; k++) {
+            const u = 0.2 - iw / 2 + (iw / n) * (k + 0.5)
+            items.push({ u, v: -1.05, su: 0.38, sv: 0, h: 0.66, mat: 'fabric', shape: 'cyl' })
+            put(u, -1.25, 0.36, 0.04, 0.3, 'fabric', 0.66)
+          }
+          for (let k = 0; k < 3; k++) pendant(0.2 - iw / 3 + (iw / 3) * k, -0.32, 1.15)
+          for (let k = from; k < items.length; k++) items[k].grp = 'island'
+        }
+      }
       break
     }
     case 'bath': {
@@ -1407,8 +1672,10 @@ function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
     }
     case 'store': {
       if (LU < 1 || LV < 0.9) return items
-      put(0, -LV / 2 + e + 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, 'timber')
-      if (LV > 1.6) put(0, LV / 2 - e - 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, 'timber')
+      // shelving (modern finishes: tall units in the kitchen's colour, a walk-in wardrobe)
+      const sh = modern ? 'cabinet' : 'timber'
+      put(0, -LV / 2 + e + 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, sh)
+      if (LV > 1.6) put(0, LV / 2 - e - 0.2, Math.min(LU - 2 * e, 2.4), 0.4, 1.9, sh)
       break
     }
   }
@@ -1419,13 +1686,13 @@ function layout(type: RoomType, name: string, LU: number, LV: number): Item[] {
 }
 
 /** Lay out a zone, trying the four mirrorings; keep the one that blocks the fewest doors and windows. */
-function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[], elevation = 0) {
+function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[], elevation = 0, f: Finish = finishOf('classic'), H = 2.8): THREE.Group | null {
   const W = z.w * s, D = z.h * s
   const cx = X(z.x + z.w / 2), cz = Z(z.y + z.h / 2)
   const alongX = W >= D
   const LU = alongX ? W : D, LV = alongX ? D : W
-  const items = layout(z.type, z.name, LU, LV)
-  if (!items.length) return
+  const items = layout(z.type, z.name, LU, LV, f, H)
+  if (!items.length) return null
   type V = { fu: number; fv: number; du: number; dv: number }
   const world = (it: Item, t: V) => {
     const u = it.u * t.fu + t.du, v = it.v * t.fv + t.dv
@@ -1433,7 +1700,7 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
   }
   const fits = (t: V) => items.every((it) => Math.abs(it.u * t.fu + t.du) + it.su / 2 <= LU / 2 + 1e-6 && Math.abs(it.v * t.fv + t.dv) + it.sv / 2 <= LV / 2 + 1e-6)
   const hits = (it: Item, t: V) => {
-    if (it.h < 0.05) return false // rugs can lie anywhere
+    if (it.h < 0.05 || it.ceil) return false // rugs can lie anywhere; lights hang above it all
     const w = world(it, t)
     return blockers.some((b) => {
       if (b.tallOnly && it.h + (it.y0 ?? 0) < 1.2) return false
@@ -1450,22 +1717,157 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
     for (const it of items) if (hits(it, t)) cost += it.key ? 100 : it.su * it.sv
     if (!best || cost < best.cost - 1e-6) best = { t, cost }
   }
-  if (!best || best.cost >= 100) return // the main piece can't go anywhere: leave the room empty
+  if (!best || best.cost >= 100) return null // the main piece can't go anywhere: leave the room empty
   // one group per room, so it can step aside when real furniture is placed there
   const zone = new THREE.Group()
   zone.name = `furniture ${z.name}`
   const xa = X(z.x), xb = X(z.x + z.w), za = Z(z.y), zb = Z(z.y + z.h)
   zone.userData.furnZone = { x0: Math.min(xa, xb), z0: Math.min(za, zb), x1: Math.max(xa, xb), z1: Math.max(za, zb), y: elevation }
   group.add(zone)
+  const dropped = new Set(items.filter((it) => it.grp && hits(it, best!.t)).map((it) => it.grp!))
   for (const it of items) {
-    if (hits(it, best.t)) continue
+    if (hits(it, best.t) || (it.grp && dropped.has(it.grp))) continue
     const w = world(it, best.t)
-    const g = box(w.sx, it.h, w.sz, w.x, (it.y0 ?? 0) + it.h / 2 + 0.03, w.z, 0)
-    const mesh = new THREE.Mesh(g, it.mat === 'glass' ? m.glass : (m[it.mat] as THREE.Material))
-    mesh.castShadow = it.mat !== 'glass' && it.mat !== 'rug'
+    const y = (it.y0 ?? 0) + it.h / 2 + 0.03
+    let g: THREE.BufferGeometry
+    if (it.shape === 'cyl') g = new THREE.CylinderGeometry(it.su / 2, it.su / 2, it.h, 20).translate(w.x, y, w.z)
+    else if (it.shape === 'sphere') g = new THREE.SphereGeometry(it.su / 2, 20, 14).translate(w.x, y, w.z)
+    else g = box(w.sx, it.h, w.sz, w.x, y, w.z, 0)
+    const mesh = new THREE.Mesh(g, m[it.mat] as THREE.Material)
+    mesh.castShadow = it.mat !== 'glass' && it.mat !== 'rug' && it.mat !== 'lamp' && !it.ceil
     mesh.receiveShadow = true
+    if (it.ceil) mesh.userData.ceiling = true
     zone.add(mesh)
   }
+  return zone
+}
+
+/**
+ * Lights on the ceiling of a room, by finish: warm cove strips along the walls, a black track of
+ * spotlights, a ring light. Kept apart from the furniture so they stay put whatever is moved.
+ */
+function fittings(z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, f: Finish, H: number): THREE.Group | null {
+  const x0 = X(z.x), x1 = X(z.x + z.w), z0 = Z(z.y), z1 = Z(z.y + z.h)
+  const W = Math.abs(x1 - x0), D = Math.abs(z1 - z0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
+  if (W < 1.5 || D < 1.5) return null
+  const g = new THREE.Group()
+  g.name = `lights ${z.name}`
+  const lit = ['living', 'dining', 'bedroom', 'kitchen', 'corridor', 'office'].includes(z.type) && !/terrace|balcon|deck|roof/i.test(z.name)
+  if (!lit) return null
+  if (f.cove) {
+    // a warm line of light just under the ceiling, round the room
+    const y = H - 0.12, k = 0.035
+    for (const [w, d, x, zz] of [[W - 0.06, k, cx, z0 + 0.03], [W - 0.06, k, cx, z1 - 0.03], [k, D - 0.06, x0 + 0.03, cz], [k, D - 0.06, x1 - 0.03, cz]] as const)
+      g.add(new THREE.Mesh(box(w, 0.025, d, x, y, zz, 0), m.cove))
+  }
+  if (f.track && ['living', 'kitchen', 'dining'].includes(z.type)) {
+    // a black ceiling track along the room's long side, with cylinder spots angled down
+    const along = W >= D, L = (along ? W : D) * 0.7
+    const tr = new THREE.Mesh(along ? box(L, 0.03, 0.03, cx, H - 0.05, cz, 0) : box(0.03, 0.03, L, cx, H - 0.05, cz, 0), m.dark)
+    g.add(tr)
+    const n = Math.max(3, Math.min(6, Math.round(L / 0.8)))
+    for (let i = 0; i < n; i++) {
+      const t = -L / 2 + (L / (n - 1)) * i
+      const px = along ? cx + t : cx, pz = along ? cz : cz + t
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 16).translate(px, H - 0.16, pz), m.dark)
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.01, 16).translate(px, H - 0.245, pz), m.lamp)
+      g.add(can, tip)
+    }
+  }
+  if (f.ring && z.type === 'living') {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.min(0.7, Math.min(W, D) / 4), 0.022, 10, 64), m.lamp)
+    ring.rotation.x = Math.PI / 2
+    ring.position.set(cx, H - 0.75, cz)
+    g.add(ring)
+    for (const a of [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]) {
+      const r = Math.min(0.7, Math.min(W, D) / 4)
+      g.add(new THREE.Mesh(box(0.005, 0.72, 0.005, cx + Math.cos(a) * r, H - 0.37, cz + Math.sin(a) * r, 0), m.dark))
+    }
+  }
+  if (!g.children.length) return null
+  g.traverse((o) => { o.userData.ceiling = true; (o as THREE.Mesh).castShadow = false })
+  return g
+}
+
+/** a room rectangle less any voids in it, as rectangles */
+function minusVoids(q: { x: number; y: number; w: number; h: number }, voids: Void[]) {
+  let parts = [q]
+  for (const v of voids) {
+    const next: typeof parts = []
+    for (const r of parts) {
+      const ix0 = Math.max(r.x, v.x), iy0 = Math.max(r.y, v.y), ix1 = Math.min(r.x + r.w, v.x + v.w), iy1 = Math.min(r.y + r.h, v.y + v.h)
+      if (ix1 <= ix0 || iy1 <= iy0) { next.push(r); continue }
+      if (iy0 > r.y) next.push({ x: r.x, y: r.y, w: r.w, h: iy0 - r.y })
+      if (iy1 < r.y + r.h) next.push({ x: r.x, y: iy1, w: r.w, h: r.y + r.h - iy1 })
+      if (ix0 > r.x) next.push({ x: r.x, y: iy0, w: ix0 - r.x, h: iy1 - iy0 })
+      if (ix1 < r.x + r.w) next.push({ x: ix1, y: iy0, w: r.x + r.w - ix1, h: iy1 - iy0 })
+    }
+    parts = next
+  }
+  return parts.filter((r) => r.w > 0.01 && r.h > 0.01)
+}
+
+const overlaps = (v: Void, z: Zone) => v.x < z.x + z.w && v.x + v.w > z.x && v.y < z.y + z.h && v.y + v.h > z.y
+
+/** true when a wall runs along the segment a–b (so it needs no railing) */
+function alongWall(a: { x: number; y: number }, b: { x: number; y: number }, walls: Wall[]) {
+  const near = (q: { x: number; y: number }) => walls.some((w) => {
+    const L2 = (w.b.x - w.a.x) ** 2 + (w.b.y - w.a.y) ** 2
+    if (L2 < 1e-6) return false
+    const t = Math.max(0, Math.min(1, ((q.x - w.a.x) * (w.b.x - w.a.x) + (q.y - w.a.y) * (w.b.y - w.a.y)) / L2))
+    return Math.hypot(q.x - (w.a.x + t * (w.b.x - w.a.x)), q.y - (w.a.y + t * (w.b.y - w.a.y))) < w.t / 2 + 0.15
+  })
+  return [0.25, 0.5, 0.75].every((k) => near({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }))
+}
+
+/** a straight railing from a to b at floor height y: steel bars or glass, 1.0 m high */
+function railing(a: { x: number; z: number; y: number }, b: { x: number; z: number; y: number }, kind: Railing, out: THREE.BufferGeometry[], glass: THREE.BufferGeometry[]) {
+  const L = Math.hypot(b.x - a.x, b.z - a.z)
+  if (L < 0.05) return
+  const th = Math.atan2(b.z - a.z, b.x - a.x)
+  const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, y = a.y
+  out.push(box(L, 0.04, 0.05, mx, y + 1.0, mz, -th))
+  if (kind === 'glass') {
+    glass.push(box(L - 0.04, 0.9, 0.015, mx, y + 0.52, mz, -th))
+    out.push(box(L, 0.05, 0.05, mx, y + 0.03, mz, -th))
+    return
+  }
+  out.push(box(L, 0.03, 0.03, mx, y + 0.1, mz, -th))
+  const n = Math.max(1, Math.round(L / 0.12))
+  for (let i = 0; i <= n; i++) {
+    const t = i / n
+    out.push(box(0.018, 0.9, 0.018, a.x + (b.x - a.x) * t, y + 0.55, a.z + (b.z - a.z) * t, -th))
+  }
+}
+
+/** a sloping stair rail along one side of a flight: edges are that side of each tread, bottom first */
+function stairRail(edges: { a: THREE.Vector3; b: THREE.Vector3 }[], kind: Railing, out: THREE.BufferGeometry[], glass: THREE.BufferGeometry[]) {
+  if (!edges.length) return
+  const mid = (e: { a: THREE.Vector3; b: THREE.Vector3 }) => e.a.clone().add(e.b).multiplyScalar(0.5)
+  const first = mid(edges[0]), last = mid(edges[edges.length - 1])
+  for (const e of edges) {
+    const m = mid(e)
+    if (kind === 'glass') {
+      const L = e.a.distanceTo(e.b)
+      glass.push(box(L, 0.9, 0.015, m.x, m.y + 0.5, m.z, -Math.atan2(e.b.z - e.a.z, e.b.x - e.a.x)))
+    } else out.push(box(0.02, 0.92, 0.02, m.x, m.y + 0.46, m.z, 0))
+  }
+  // the handrail: one straight piece from the first baluster to the last
+  if (edges.length < 2) return
+  const a = first.clone().setY(first.y + 0.92), b = last.clone().setY(last.y + 0.92)
+  const L = a.distanceTo(b)
+  const g = new THREE.BoxGeometry(L, 0.04, 0.05)
+  const dir = b.clone().sub(a).normalize()
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir))
+  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+  out.push(g)
+}
+
+/** a thin wall-like solid along a railing, so the walker can't step through it */
+function segSolid(ax: number, az: number, bx: number, bz: number): Solid {
+  const L = Math.hypot(bx - ax, bz - az) || 1
+  const c = (bx - ax) / L, sn = (bz - az) / L
+  return { cx: (ax + bx) / 2, cz: (az + bz) / 2, hl: L / 2, ht: 0.03, c, s: sn }
 }
 
 function disposeGroup(g: THREE.Group) {

@@ -9,7 +9,7 @@
  * 275 mm (2R + G between 550 and 700 mm), flights at least 900 mm wide.
  */
 import polygonClipping from 'polygon-clipping'
-import { emptyLevel, type Level, type Project, type Underlay } from '../model'
+import { emptyLevel, type Level, type Project, type Railing, type Underlay } from '../model'
 import { len, uid, type Pt, type Wall } from '../types'
 import { wallOutlines } from '../drawing/plan'
 
@@ -25,6 +25,10 @@ export interface Stair {
   kind: 'straight' | 'u'
   /** U stairs: which side the second flight comes back on (+1: to the left going up) */
   turn?: 1 | -1
+  /** balustrade on the open sides (none: no railing, the older look) */
+  rail?: Railing
+  /** open treads: timber treads with nothing under them, instead of solid concrete steps */
+  open?: boolean
 }
 
 export const MAX_RISER = 0.175

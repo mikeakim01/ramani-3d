@@ -69,6 +69,10 @@
       <small>PDF, PNG or JPG · one floor · straight walls read best</small>
     </label>
     <input id="file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden />
+    <section class="demos" aria-labelledby="demosH">
+      <div class="demos-head"><h2 id="demosH">Demo buildings</h2><p>Multi-storey, furnished and finished. Open one in 3D and watch it cut open.</p></div>
+      <div class="demo-row" id="demoRow"></div>
+    </section>
   </section>
 
   <!-- steps 2–7 -->
@@ -121,6 +125,7 @@
       <div class="seg" role="group" aria-label="Camera"><svg class="dial" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="#1c1c1e" stroke="rgb(255 255 255 / .18)"/><path d="M6.5 20.5A10 10 0 1 1 23.5 20.5" fill="none" stroke="rgb(255 255 255 / .28)" stroke-width="1.6" stroke-dasharray="1.6 3"/><g class="needle"><path d="M15 15V5.5" stroke="#e10600" stroke-width="2.4" stroke-linecap="round"/></g><circle cx="15" cy="15" r="3" fill="#e10600"/></svg><button id="orbit" class="on">Orbit</button><button id="walk">Walk in</button></div>
       <span class="vsep" aria-hidden="true"></span>
       <div class="chips">
+        <label title="Lift the roof off and cut the walls down to look inside"><input type="checkbox" id="tCut" /><span>Cutaway</span></label>
         <label><input type="checkbox" id="tFurn" checked /><span>Furniture</span></label>
         <label><input type="checkbox" id="tLabels" checked /><span>Labels</span></label>
         <label><input type="checkbox" id="tUnder" /><span>Drawing</span></label>
@@ -129,10 +134,11 @@
       </div>
       <label class="hud-sel" id="floorShowWrap" hidden>Show <select id="floorShow"></select></label>
       <span class="vsep" aria-hidden="true"></span>
+      <label class="hud-sel" title="Interior finish: walls, floors, kitchen, lighting">Finish <select id="finish"></select></label>
       <label class="hud-sel">Roof <select id="roof"></select></label>
       <label class="hud-sel" id="pitchWrap" hidden>Pitch <select id="roofPitch"><option value="">Usual</option><option>8</option><option>10</option><option>15</option><option>17.5</option><option>20</option><option>22.5</option><option>25</option><option>30</option><option>35</option><option>40</option></select>°</label>
       <label class="hud-sel" id="ohWrap" hidden>Eaves <select id="roofOh"><option value="0.3">300</option><option value="0.45">450</option><option value="0.6">600</option><option value="0.75">750</option><option value="0.9">900</option><option value="1.2">1200</option></select> mm</label>
-      <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>3.0</option><option>3.3</option><option>3.6</option></select> m</label>
+      <label class="hud-sel">Walls <select id="height"><option>2.4</option><option>2.7</option><option selected>2.8</option><option>2.85</option><option>3.0</option><option>3.2</option><option>3.3</option><option>3.6</option></select> m</label>
       <span class="vsep" aria-hidden="true"></span>
       <div class="hud-actions">
         <button class="hud-btn" id="snap" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Snapshot</span></button>

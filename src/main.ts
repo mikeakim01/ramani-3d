@@ -3,7 +3,7 @@ import { zipSync } from 'fflate'
 import { Editor, type Focus, type Tool } from './editor'
 import { Viewer } from './viewer'
 import { exteriorDoors, findRooms, planOfLevel, type ExteriorDoor } from './rooms'
-import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx } from './model'
+import { fromPx, level, readProject, rescale, toFile, toPx, wallsToMetres, type PlanPx, type Railing } from './model'
 import * as storage from './storage'
 import { endNames, freeStretch, roomAt, wallBounds } from './geometry'
 import type { Rect } from './env/model'
@@ -21,6 +21,8 @@ import type { TextBox } from './ocr'
 import { Loader } from './loader'
 import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type RoomType } from './types'
 import { darkChrome } from './chrome'
+import { FINISHES, finishOf, type FinishId } from './finish'
+import { DEMOS, demoById, demoFacts, demoProject } from './demos'
 
 {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -69,7 +71,7 @@ import { darkChrome } from './chrome'
     3: { title: 'Scale', lead: 'Every size comes from this. Check it against a dimension you know.', next: 'Scale is right', focus: 'scale', tools: ['scale', 'pan'] },
     4: { title: 'Walls', lead: 'Red lines are the walls found on your drawing. Draw any that are missing and delete extras.', next: 'Walls are right', focus: 'walls', tools: ['select', 'wall', 'trace', 'room', 'stair', 'dim', 'tape', 'pan'] },
     5: { title: 'Doors & windows', lead: 'Yellow marks doors, blue marks windows. Click one to change it, or add what’s missing.', next: 'Doors & windows are right', focus: 'openings', tools: ['select', 'door', 'window', 'dim', 'tape', 'pan'] },
-    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'dim', 'tape', 'pan'] },
+    6: { title: 'Rooms', lead: 'Each closed space is a room. Name it and set its type; floors and furniture follow.', next: 'Rooms are right', focus: 'rooms', tools: ['select', 'label', 'room', 'void', 'dim', 'tape', 'pan'] },
     7: { title: 'Entrance', lead: 'Pick the main door. The walk-through starts on its doorstep.', next: 'Build the 3D model', focus: 'entrance', tools: ['entrance', 'pan'] },
   }
   const TOOL: Record<Tool, { label: string; key: string; icon: string }> = {
@@ -81,6 +83,7 @@ import { darkChrome } from './chrome'
     window: { label: 'Add window', key: 'N', icon: 'M3 9h18M3 12h18M3 15h18M3 7v10M21 7v10' },
     label: { label: 'Name a space', key: 'L', icon: 'M4 12V4h8l8 8-8 8z' },
     stair: { label: 'Stair · drag from its foot the way it goes up', key: 'U', icon: 'M4 20h4v-4h4v-4h4V8h4' },
+    void: { label: 'Void · drag over a double-height space on an upper floor', key: 'O', icon: 'M4 4h16v16H4zM4 4l16 16M20 4 4 20' },
     dim: { label: 'Dimension · click two points, then where the line goes', key: 'K', icon: 'M3 17h18M3 13v8M21 13v8M8 17l-2 2M18 17l-2 2M7 5h10' },
     tape: { label: 'Tape measure · click two points', key: 'M', icon: 'M4 8h16v8H4zM8 8v3M12 8v4M16 8v3' },
     scale: { label: 'Measure', key: 'S', icon: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2' },
@@ -134,8 +137,10 @@ import { darkChrome } from './chrome'
     document.querySelector('.sheet-wrap')!.addEventListener('pointerdown', () => { if (phoneSheet.matches && desk.dataset.sheet === 'full') setSheet('half') })
   }
 
+  /** there is something to work on: a drawing, or walls drawn without one (the demo buildings) */
+  const hasPlan = () => !!P().underlay.image || P().levels.some((l) => l.walls.length > 0)
   function goStep(n: number) {
-    if (n > 1 && !P().underlay.image) n = 1
+    if (n > 1 && !hasPlan()) n = 1
     if (n === 8 && !hasWebGL()) {
       alertBox('This browser or device can’t show 3D (WebGL is off or unsupported). Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration.')
       n = Math.min(7, Math.max(2, reached))
@@ -153,7 +158,7 @@ import { darkChrome } from './chrome'
       const s = Number(li.dataset.step)
       li.classList.toggle('now', s === n)
       li.classList.toggle('done', s < n || (s <= reached && s !== n))
-      li.classList.toggle('locked', s > reached || (s > 1 && !P().underlay.image))
+      li.classList.toggle('locked', s > reached || (s > 1 && !hasPlan()))
     }
     document.querySelector<HTMLLIElement>(`#stepper li[data-step="${n}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' })
     if ((n === 3 || n === 7) && lv() !== groundLevel()) {
@@ -189,7 +194,7 @@ import { darkChrome } from './chrome'
   for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
     li.querySelector('button')!.onclick = () => {
       const s = Number(li.dataset.step)
-      if (analysing || s > reached || (s > 1 && !P().underlay.image)) return
+      if (analysing || s > reached || (s > 1 && !hasPlan())) return
       goStep(s)
     }
   }
@@ -588,6 +593,48 @@ import { darkChrome } from './chrome'
     if (f && !analysing) void openPlan(f)
   })
   $('demo').onclick = () => void loadDemo()
+  // the demo buildings: cards on the start screen, each opening straight into 3D
+  const ICONS: Record<string, string> = {
+    villa: '<path d="M22 64V30h76v34M14 31 60 10l46 21"/><path d="M30 40h12v8H30zM52 40h12v8H52zM76 40h12v8H76zM30 52h12v12M60 52h28v8H60z"/>',
+    flats: '<path d="M34 64V6h52v58"/><path d="M42 14h10v7H42zM68 14h10v7H68zM42 27h10v7H42zM68 27h10v7H68zM42 40h10v7H42zM68 40h10v7H68zM55 53h10v11H55z"/>',
+    mansion: '<path d="M6 64V28h108v36M2 29 30 14h60l28 15"/><path d="M14 36h28v26H14zM50 36h10v10H50zM68 36h10v10H68zM86 36h20v10H86zM54 52h12v12M86 52h20v8H86z"/>',
+    townhouse: '<path d="M44 64V16h32v48M40 17 60 3l20 14"/><path d="M50 24h20v8H50zM50 38h20v8H50zM48 52h12v12M64 52h8v6h-8z"/>',
+    bungalow: '<path d="M6 64V38h108v26M6 38h108"/><path d="M50 38V24h30v14M46 24h38M56 18v6M74 18v6M16 46h22v8H16zM88 46h18v8H88zM60 50h12v14"/>',
+  }
+  const demoRow = $('demoRow')
+  for (const d of DEMOS) {
+    const f = demoFacts(d)
+    const b = el('button', 'demo-card') as HTMLButtonElement
+    b.type = 'button'
+    b.dataset.demo = d.id
+    b.innerHTML = `<svg viewBox="0 0 120 68" aria-hidden="true">${ICONS[d.id] ?? ''}</svg>`
+    const t = el('span', 'demo-text')
+    t.append(el('small', '', `${d.kind} · ${finishOf(d.finish).name}`), el('b', '', d.name), el('span', '', `${f.floors} floors · ${f.area} m²`))
+    b.title = d.blurb
+    b.append(t)
+    b.onclick = () => openDemo(d.id)
+    demoRow.append(b)
+  }
+  function openDemo(id: string) {
+    const d = demoById(id)
+    if (!d) return
+    isDemo = true
+    ps.load(demoProject(d))
+    stages = []
+    resetHistory()
+    reached = 8
+    showUpTo = undefined
+    refresh()
+    editor.setProject(P(), rooms, true)
+    goStep(8)
+    status(d.blurb, { strong: d.name })
+    // the show: a moment to see the building whole, then it cuts open
+    window.setTimeout(() => {
+      if (step !== 8 || !viewer || P().name !== d.name) return
+      ;($('tCut') as HTMLInputElement).checked = true
+      viewer.setCutaway(true)
+    }, 1600)
+  }
   $('openJson').onchange = async (e) => {
     const input = e.target as HTMLInputElement
     const f = input.files?.[0]
@@ -595,7 +642,7 @@ import { darkChrome } from './chrome'
     if (!f) return
     try {
       const p = readProject(JSON.parse(await f.text()))
-      if (!p.underlay.image) throw new Error('bad')
+      if (!p.underlay.image && !p.levels.some((l) => l.walls.length)) throw new Error('bad')
       isDemo = false
       ps.load(p)
       stages = []
@@ -856,7 +903,8 @@ import { darkChrome } from './chrome'
           status('Walls detected again. Undo brings your edits back.', { strong: 'Done:' })
         }
         row.append(lab, again)
-        body.append(row)
+        // reading walls again needs a drawing (the demo buildings have none)
+        if (P().underlay.image) body.append(row)
         break
       }
       case 5: {
@@ -887,7 +935,14 @@ import { darkChrome } from './chrome'
           const type = typeSelect(r.type, (t) => { labelFor(r).type = t; commit() })
           type.setAttribute('aria-label', 'Room type')
           row.append(name, type)
-          c.append(top, row)
+          // a room can have its own finish; the house's is the default
+          const fin = document.createElement('select')
+          fin.className = 'fin-sel'
+          fin.setAttribute('aria-label', 'Room finish')
+          fin.append(new Option(`House finish (${finishOf(P().finish).name})`, ''), ...FINISHES.map((f) => new Option(f.name, f.id)))
+          fin.value = lv().labels.find((l) => l.id === r.labelId)?.finish ?? ''
+          fin.onchange = () => { const l = labelFor(r); if (fin.value) l.finish = fin.value as FinishId; else delete l.finish; commit('Room finish') }
+          c.append(top, row, fin)
           c.onclick = (e) => { if ((e.target as HTMLElement).closest('input,select')) return; editor.select({ kind: 'room', id: r.id }) }
           list.append(c)
         }
@@ -934,6 +989,14 @@ import { darkChrome } from './chrome'
     if (!l) { l = { id: uid('l'), p: { ...r.centroid }, name: r.name, type: r.type }; lv().labels.push(l) }
     return l
   }
+  function choice<T extends string>(opts: [T, string][], v: T, onSet: (t: T) => void) {
+    const s2 = document.createElement('select')
+    s2.append(...opts.map(([id, label]) => new Option(label, id)))
+    s2.value = v
+    s2.onchange = () => onSet(s2.value as T)
+    return s2
+  }
+  const railSelect = (v: Railing, onSet: (r: Railing) => void) => choice<Railing>([['steel', 'Black steel bars'], ['glass', 'Glass'], ['none', 'None']], v, onSet)
   function typeSelect(v: RoomType, onSet: (t: RoomType) => void) {
     const s = document.createElement('select')
     for (const t of ROOM_TYPES) { const o = document.createElement('option'); o.value = t.id; o.textContent = t.label; s.append(o) }
@@ -1018,7 +1081,18 @@ import { darkChrome } from './chrome'
       if (st.kind === 'u') row.append(btn(st.turn === -1 ? 'Return on the left' : 'Return on the right', () => { st.turn = st.turn === -1 ? 1 : -1; commit('Stair side') }))
       box.append(title('Selected stair'),
         el('p', 'buildup', `${sh.risers} risers of ${Math.round(sh.riser * 1000)} mm, goings of ${Math.round(sh.going * 1000)} mm, ${fmt(sh.length)} m long. ${up !== undefined ? `Climbs ${fmt(rise)} m to the ${P().levels[up].name.toLowerCase()}.` : 'There’s no floor above yet: add one with + Floor and the stair will reach it.'}`),
-        field('Type', kind), field('Width (m)', numInput(st.width, 0.05, (n) => { if (n >= 0.6 && n <= 3) { st.width = n; commit('Stair width') } })), row, del('Delete stair', deleteSel))
+        field('Type', kind), field('Width (m)', numInput(st.width, 0.05, (n) => { if (n >= 0.6 && n <= 3) { st.width = n; commit('Stair width') } })),
+        field('Railing', railSelect(st.rail ?? 'none', (r) => { if (r === 'none') delete st.rail; else st.rail = r; commit('Stair railing') })),
+        field('Steps', choice([['solid', 'Solid concrete'], ['open', 'Open timber treads']], st.open ? 'open' : 'solid', (v2) => { if (v2 === 'open') st.open = true; else delete st.open; commit('Stair steps') })),
+        row, del('Delete stair', deleteSel))
+    } else if (s.kind === 'void') {
+      const v = (lv().voids ?? []).find((x) => x.id === s.id)
+      if (!v) return
+      box.append(title('Selected void'), el('p', 'buildup', `${fmt(v.w)} × ${fmt(v.h)} m open to the floor below, so the room under it is double height. The slab has a hole here, and a railing runs along every side that isn’t against a wall.`),
+        field('Width (m)', numInput(v.w, 0.05, (n) => { if (n >= 0.6) { v.w = n; commit('Void size') } })),
+        field('Depth (m)', numInput(v.h, 0.05, (n) => { if (n >= 0.6) { v.h = n; commit('Void size') } })),
+        field('Railing', railSelect(v.rail ?? 'steel', (r) => { v.rail = r; commit('Void railing') })),
+        del('Delete void', deleteSel))
     } else if (s.kind === 'dim') {
       const dl = (lv().dims ?? []).find((x) => x.id === s.id)
       if (!dl) return
@@ -1108,9 +1182,10 @@ import { darkChrome } from './chrome'
     else if (s.kind === 'label') l.labels = l.labels.filter((x) => x.id !== s.id)
     else if (s.kind === 'dim') l.dims = (l.dims ?? []).filter((x) => x.id !== s.id)
     else if (s.kind === 'stair') l.stairs = (l.stairs ?? []).filter((x) => x.id !== s.id)
+    else if (s.kind === 'void') l.voids = (l.voids ?? []).filter((x) => x.id !== s.id)
     else return
     editor.sel = null
-    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : s.kind === 'dim' ? 'Delete dimension' : s.kind === 'stair' ? 'Delete stair' : 'Remove name')
+    commit(s.kind === 'wall' ? 'Delete wall' : s.kind === 'opening' ? 'Delete opening' : s.kind === 'dim' ? 'Delete dimension' : s.kind === 'stair' ? 'Delete stair' : s.kind === 'void' ? 'Delete void' : 'Remove name')
   }
 
   // scale picked on the plan
@@ -1307,14 +1382,24 @@ import { darkChrome } from './chrome'
     }
     if (!hudWired) wireHud()
     syncRoofHud()
-    ;($('height') as HTMLSelectElement).value = String(lv().wallHeight)
+    syncHeight()
     rooms = findRooms(roomPlan())
     refreshCandidates()
     requestAnimationFrame(() => { viewer!.resize(); buildModel(true) })
     status(P().entrance ? 'Press Walk in to start at the front door.' : 'Press Walk in to explore inside.')
   }
+  /** the wall-height picker shows this floor's height, adding it to the list if it isn't there */
+  function syncHeight() {
+    const sel = $('height') as HTMLSelectElement
+    const h = lv().wallHeight
+    let o = [...sel.options].find((x) => Math.abs(parseFloat(x.value) - h) < 0.001)
+    if (!o) { o = new Option(String(h)); sel.append(o) }
+    sel.value = o.value
+  }
   /** the roof controls show what the project has; pitch only for sloping roofs */
   function syncRoofHud() {
+    ;($('finish') as HTMLSelectElement).value = P().finish ?? 'classic'
+    syncHeight()
     const r = P().roof
     ;($('roof') as HTMLSelectElement).value = r.style
     $('pitchWrap').hidden = r.style === 'none' || r.style === 'flat'
@@ -1327,6 +1412,8 @@ import { darkChrome } from './chrome'
     const v = viewer!
     const coarse = matchMedia('(pointer: coarse)').matches
     v.onModeChange = (m) => {
+      // inside, the building is whole again
+      if (m === 'walk' && v.cutaway) { v.setCutaway(false, false); ($('tCut') as HTMLInputElement).checked = false }
       $('orbit').classList.toggle('on', m === 'orbit')
       $('walk').classList.toggle('on', m === 'walk')
       $('walkHint').hidden = m !== 'walk' || coarse
@@ -1345,6 +1432,19 @@ import { darkChrome } from './chrome'
     const toggles: [string, 'furniture' | 'labels' | 'underlay'][] = [['tFurn', 'furniture'], ['tLabels', 'labels'], ['tUnder', 'underlay']]
     for (const [id, key] of toggles) $(id).onchange = (e) => { opts[key] = (e.target as HTMLInputElement).checked; buildModel(false) }
     $('tTurn').onchange = (e) => { v.turntable = (e.target as HTMLInputElement).checked }
+    $('tCut').onchange = (e) => {
+      const on = (e.target as HTMLInputElement).checked
+      if (on && v.mode === 'walk') v.setMode('orbit')
+      v.setCutaway(on)
+      status(on ? 'Cut open: the roof lifts off and the walls drop to waist height.' : 'Closing the building up again.')
+    }
+    const finSel = $('finish') as HTMLSelectElement
+    finSel.replaceChildren(...FINISHES.map((f) => new Option(f.name, f.id)))
+    finSel.onchange = () => {
+      P().finish = finSel.value === 'classic' ? undefined : (finSel.value as FinishId)
+      commit(`Finish: ${finishOf(P().finish).name}`)
+      status(finishOf(P().finish).blurb, { strong: finishOf(P().finish).name })
+    }
     const roofSel = $('roof') as HTMLSelectElement
     roofSel.replaceChildren(...ROOF_STYLES.map((r) => new Option(r.label, r.id)))
     roofSel.onchange = () => {
