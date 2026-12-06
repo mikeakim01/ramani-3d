@@ -704,7 +704,7 @@ td:last-child { text-align: right; padding-left: 12px }
   .hud-bottom .chips { grid-column: 1 / -1; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 24px }
   .hud-sel { justify-content: space-between; min-width: 0 }
   .hud-sel select { flex: 1; min-width: 0; min-height: 40px }
-  .hud-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 2px -6px 0; padding-top: 6px; border-top: 1px solid var(--line-d) }
+  .hud-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; margin: 2px -6px 0; padding-top: 6px; border-top: 1px solid var(--line-d) }
   .hud-actions .hud-btn { flex-direction: column; gap: 3px; min-height: 50px; padding: 4px 0; border: 0; border-radius: 12px; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; color: #d1d1d6; font-size: 10.5px; font-weight: 500 }
   .hud-actions .hud-btn svg { width: 23px; height: 23px }
   .hud-actions .hud-btn:active { background: rgb(118 118 128 / .24) }
@@ -958,3 +958,51 @@ td:last-child { text-align: right; padding-left: 12px }
   .demo-row { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 calc(-1 * max(5vw, 18px)); padding: 2px max(5vw, 18px) 8px }
   .demo-card { flex: 0 0 min(62vw, 240px); scroll-snap-align: start }
 }
+
+/* house colours and materials: a panel beside the model (a sheet on phones) */
+.pal-panel { position: absolute; z-index: 6; top: calc(72px + var(--safe-t)); right: max(16px, var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; border-radius: 24px; background: rgb(28 28 30 / 0.86); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); border: 1px solid var(--line-d); box-shadow: 0 24px 60px rgb(0 0 0 / 0.5); color: #f5f5f7; animation: palIn .22s cubic-bezier(.2,.8,.2,1) }
+@keyframes palIn { from { opacity: 0; transform: translateX(16px) } }
+.studio.env-mode .pal-panel { display: none }
+.studio:has(.pal-panel) .hud-bottom { left: calc(50% - 200px); max-width: calc(100% - 440px) }
+.studio:has(.pal-panel) .tele { display: none }
+.pal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 16px 10px 20px; border-bottom: 1px solid var(--line-d) }
+.pal-head h2 { font: 700 19px var(--display); letter-spacing: -0.02em }
+.pal-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 20px 16px; scrollbar-width: thin }
+.pal-sec { margin: 16px 0 8px; display: grid; gap: 1px }
+.pal-sec h3 { font: 600 11px var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: #a1a1a6 }
+.pal-sec small { font-size: 12px; color: #8e8e93 }
+.pal-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.pal-preset { display: grid; gap: 7px; padding: 9px; border: 1.5px solid transparent; border-radius: 14px; background: rgb(118 118 128 / 0.2); color: #f5f5f7; text-align: left; font: inherit; cursor: pointer }
+.pal-preset:hover { background: rgb(118 118 128 / 0.32) }
+.pal-preset.on { border-color: var(--rosso-hi) }
+.pal-preset b { font: 600 12.5px var(--font) }
+.pal-strip { display: flex; height: 22px; border-radius: 7px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12) }
+.pal-strip i { flex: 1 }
+.pal-strip i:first-child { flex: 2 }
+.pal-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
+.pal-chip { min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: rgb(118 118 128 / 0.24); color: #e5e5ea; font: 500 12.5px var(--font); cursor: pointer }
+.pal-chip:hover { background: rgb(118 118 128 / 0.38) }
+.pal-chip.on { background: #f5f5f7; color: #1d1d1f; font-weight: 600 }
+.pal-swatches { display: flex; flex-wrap: wrap; gap: 7px; align-items: center }
+.pal-sw, .pal-own { width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); position: relative }
+.pal-sw.on, .pal-own.on { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px var(--rosso-hi) }
+.pal-own { display: grid; place-items: center; background: conic-gradient(#e10600, #ffd60a, #30d158, #0a84ff, #bf5af2, #e10600); overflow: hidden }
+.pal-own input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100% }
+.pal-own span { font: 700 15px var(--font); color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); pointer-events: none }
+.pal-none { min-height: 30px; padding: 0 11px; border: 0; border-radius: 999px; background: rgb(118 118 128 / 0.24); color: #e5e5ea; font: 500 12px var(--font); cursor: pointer }
+.pal-none.on { background: #f5f5f7; color: #1d1d1f }
+.pal-floors { display: grid; gap: 6px }
+.pal-floor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: center; font-size: 13px; color: #d1d1d6 }
+.pal-floor select { min-height: 36px; padding: 4px 28px 4px 10px; font-size: 13.5px; color: #fff; background-color: rgb(118 118 128 / 0.24); border-color: transparent; background-position: right 9px center }
+.pal-reset { margin-top: 16px; background: rgb(118 118 128 / 0.24); color: #f5f5f7 }
+.pal-est { margin: 0; padding: 12px 20px calc(14px + var(--safe-b) * 0); border-top: 1px solid var(--line-d); font-size: 13px; color: #a1a1a6 }
+.pal-est b { color: var(--rosso-hi); font: italic 700 15px var(--display) }
+.hud-btn.on { background: #f5f5f7; color: #1d1d1f }
+@media (pointer: coarse) { .pal-sw, .pal-own { width: 36px; height: 36px } .pal-chip { min-height: 38px } }
+@media (max-width: 860px) {
+  .pal-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 56dvh; border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: var(--safe-b); animation-name: palUp }
+  @keyframes palUp { from { opacity: 0; transform: translateY(30%) } }
+  .studio:has(.pal-panel) .hud-bottom { left: 0; max-width: none }
+}
+@media (min-width: 601px) and (max-width: 860px) { .studio:has(.pal-panel) .hud-bottom { display: none } }
+@media (max-width: 600px) { .studio:has(.pal-panel) .hud-bottom { visibility: hidden } }

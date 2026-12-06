@@ -16,6 +16,7 @@ import type { BoqSettings } from './boq/boq'
 import type { Site } from './rules/rules'
 import { normaliseEnv, type Environment } from './env/model'
 import type { FinishId } from './finish'
+import type { Palette } from './palette'
 
 export type { PlanPx }
 
@@ -108,6 +109,8 @@ export interface Project {
   site?: Partial<Site>
   /** the interior finish of the whole house (finish.ts); rooms can differ. Unset: the classic look */
   finish?: FinishId
+  /** outside colours and finishing materials, roof covering, frames, floors (palette.ts). Unset: as the finish has them */
+  palette?: Palette
 }
 
 export const FILE_APP = 'ramani3d'

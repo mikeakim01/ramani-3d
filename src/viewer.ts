@@ -6,7 +6,7 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import type { Handle } from './env/handles'
 import { assetById } from './env/catalog'
-import { footprintRings, levelBelow, levelsByHeight, SLAB, stairShape, storeyRise, underlayOf } from './build/levels'
+import { externalWalls, footprintRings, levelBelow, levelsByHeight, pointInRing, SLAB, stairShape, storeyRise, underlayOf } from './build/levels'
 import { findRooms, planOfLevel } from './rooms'
 import { EnvScene } from './env/scene'
 import { Atmosphere } from './env/atmosphere'
@@ -20,6 +20,7 @@ import { inRoom, len, wallBounds } from './geometry'
 import { buildRoof, footprint, type RoofOpts, type RoofStyle } from './roof'
 import { finishOf, floorKey, type Finish, type FinishId, type FloorSpec } from './finish'
 import type { Railing, Void } from './model'
+import { chosenFloor, facadeOf, floorMatOf, type Facade, type FloorMat, type Palette, type RoofMat } from './palette'
 import type { Wall } from './types'
 
 export interface BuildOptions {
@@ -77,6 +78,28 @@ export class Viewer {
   private matsFor(id: FinishId): Mats {
     let m = this.matsCache.get(id)
     if (!m) { m = makeMaterials(finishOf(id)); this.matsCache.set(id, m) }
+    return m
+  }
+
+  // ---- house colours and finishing materials
+  private palKey = ''
+  private pal: PalMats | null = null
+  private palFor(pal: Palette, wall: string): PalMats {
+    const key = JSON.stringify(pal) + wall
+    if (this.pal && this.palKey === key) return this.pal
+    this.pal?.dispose()
+    this.pal = makePalMats(pal, wall)
+    this.palKey = key
+    return this.pal
+  }
+  private floorMats = new Map<FloorMat, THREE.Material>()
+  private floorMat(id: FloorMat) {
+    let m = this.floorMats.get(id)
+    if (!m) {
+      const spec = floorMatOf(id)!.spec
+      m = new THREE.MeshStandardMaterial({ map: floorTex(spec, id.length * 13 + 5), roughness: spec.rough })
+      this.floorMats.set(id, m)
+    }
     return m
   }
 
@@ -244,8 +267,22 @@ export class Viewer {
   resize() {
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1
     this.renderer.setSize(w, h, false)
-    this.camera.aspect = w / h
+    const { r, b } = this.inset
+    // a panel over part of the view: centre the model in the part left showing
+    if (r || b) {
+      this.camera.aspect = (w + r) / (h + b)
+      this.camera.setViewOffset(w + r, h + b, r, b, w, h)
+    } else {
+      this.camera.aspect = w / h
+      this.camera.clearViewOffset()
+    }
     this.camera.updateProjectionMatrix()
+  }
+  private inset = { r: 0, b: 0 }
+  /** keep the model clear of a panel on the right (r) or a sheet along the bottom (b), px */
+  setInset(r: number, b: number) {
+    this.inset = { r: Math.max(0, r), b: Math.max(0, b) }
+    this.resize()
   }
 
   /** Rebuild the model: every floor at its level. Keeps the camera unless `frame` is set. */
@@ -267,6 +304,7 @@ export class Viewer {
     this.ceilingObjs = []
     const fin = finishOf(p.finish)
     this.mats = this.matsFor(fin.id)
+    const pm = p.palette ? this.palFor(p.palette, fin.wall) : null
     const order = levelsByHeight(p).filter((i) => p.levels[i].walls.length)
     if (!order.length) return
     const ground = order[0], top = order[order.length - 1]
@@ -304,6 +342,12 @@ export class Viewer {
     }
     const railG: THREE.BufferGeometry[] = []
     const railGlassG: THREE.BufferGeometry[] = []
+    // the outside faces of outside walls take the facade (or feature) finish
+    const outerG: THREE.BufferGeometry[] = []
+    const extIds = pm ? new Set(externalWalls(lv.walls).map((w) => w.id)) : new Set<string>()
+    const rings = pm ? footprintRings(lv.walls) : []
+    const ground0 = levelsByHeight(p).filter((i) => p.levels[i].walls.length)[0]
+    const featureHere = !!pm?.accent && (p.palette!.accentOn === 'ground' ? li === ground0 : li !== ground0)
     const solids: Solid[] = []
     this.levelSolids.set(li, solids)
     const wallG: THREE.BufferGeometry[] = []
@@ -321,6 +365,15 @@ export class Viewer {
         if (L < 0.05) continue
         const t = Math.max(0.08, w.t * s)
         const H = w.h ?? lv.wallHeight
+        // which face is outside: +1 the left of a→b, -1 the right, 0 an inside wall
+        let outSide = 0
+        if (pm && extIds.has(w.id)) {
+          const L0 = len(w) || 1, nx = -(w.b.y - w.a.y) / L0, ny = (w.b.x - w.a.x) / L0
+          const mx = (w.a.x + w.b.x) / 2, my = (w.a.y + w.b.y) / 2, d = w.t / 2 + 0.3
+          const inL = rings.some((r) => pointInRing({ x: mx + nx * d, y: my + ny * d }, r))
+          const inR = rings.some((r) => pointInRing({ x: mx - nx * d, y: my - ny * d }, r))
+          outSide = !inL ? 1 : !inR ? -1 : 0
+        }
         const ax = X(w.a.x), az = Z(w.a.y)
         const th = Math.atan2(Z(w.b.y) - az, X(w.b.x) - ax)
         const c = Math.cos(th), sn = Math.sin(th)
@@ -328,7 +381,14 @@ export class Viewer {
         const piece = (u0: number, u1: number, yA: number, yB: number, block: boolean) => {
           if (u1 - u0 < 0.01 || yB - yA < 0.01) return
           const m = at((u0 + u1) / 2)
-          wallG.push(box(u1 - u0, yB - yA, t, m.x, (yA + yB) / 2, m.z, -th))
+          const g = box(u1 - u0, yB - yA, t, m.x, (yA + yB) / 2, m.z, -th)
+          if (!pm) wallG.push(g)
+          else {
+            // split off the outside face (box groups: 4 is +z, the left of a→b; 5 is -z)
+            const [rest, face] = splitFace(g, outSide === 1 ? 4 : outSide === -1 ? 5 : -1)
+            wallG.push(rest)
+            if (face) { facadeUV(face, c, sn, (featureHere ? pm.accentTile : pm.tile)); outerG.push(face) }
+          }
           if (yB >= H - 0.001) capG.push(box(u1 - u0, 0.012, t + 0.004, m.x, H + 0.006, m.z, -th))
           if (block) solids.push({ cx: m.x, cz: m.z, hl: (u1 - u0) / 2, ht: t / 2, c, s: sn })
         }
@@ -440,17 +500,18 @@ export class Viewer {
       return mesh
     }
     // walls and what is in them can be cut away; the cut shows as a solid red section
-    const walls = add(wallG, clip(this.mats.wall))
-    if (walls) {
-      const sec = new THREE.Mesh(walls.geometry, clip(this.mats.section))
+    const walls = add(wallG, clip(pm ? pm.inner : this.mats.wall))
+    const outer = add(outerG, clip(pm ? (featureHere ? pm.accent! : pm.outer) : this.mats.wall))
+    for (const wm of [walls, outer]) if (wm) {
+      const sec = new THREE.Mesh(wm.geometry, clip(this.mats.section))
       sec.name = 'section'
       target.add(sec)
     }
     add(capG, clip(this.mats.cap))
-    add(frameG, clip(this.mats.frame))
+    add(frameG, clip(pm ? pm.frame : this.mats.frame))
     add(doorG, clip(this.mats.door))
     add(glassG, clip(this.mats.glass), false)
-    add(mainDoorG, clip(this.mats.mainDoor))
+    add(mainDoorG, clip(pm ? pm.door : this.mats.mainDoor))
     add(entryG, this.mats.slab)
     add(canopyG, clip(this.mats.cap))
     add(glowG, clip(this.mats.glow), false)
@@ -462,11 +523,13 @@ export class Viewer {
     const byType = new Map<string, { gs: THREE.BufferGeometry[]; m: THREE.Material }>()
     for (const r of lvRooms) {
       const rm = this.matsFor(finOfRoom(r))
-      const fm = rm.floor(r.type, r.name)
+      const chosen = chosenFloor(p.palette, lv.labels.find((l) => l.id === r.labelId), r.type, r.name)
+      const fm = chosen ? this.floorMat(chosen) : rm.floor(r.type, r.name)
+      const tile = chosen ? floorMatOf(chosen)!.spec.tile : rm.floorTile(r.type, r.name)
       const key = `${fm.uuid}`
       for (const q0 of r.rects) for (const q of minusVoids(q0, voids)) {
         const g = box(q.w * s, 0.03, q.h * s, X(q.x + q.w / 2), 0.015, Z(q.y + q.h / 2), 0)
-        worldUV(g, rm.floorTile(r.type, r.name))
+        worldUV(g, tile)
         if (!byType.has(key)) byType.set(key, { gs: [], m: fm })
         byType.get(key)!.gs.push(g)
       }
@@ -631,7 +694,9 @@ export class Viewer {
       }
       if (li === top && o.roof !== 'none') {
         const rects = footprint(lv, lvRooms, X, Z)
-        const rm = { roof: this.mats.roof.clone(), wall: this.mats.gable.clone(), fascia: this.mats.wall.clone() }
+        const rm = pm
+          ? { roof: pm.roof.clone(), wall: pm.gable.clone(), fascia: pm.frame.clone() }
+          : { roof: this.mats.roof.clone(), wall: this.mats.gable.clone(), fascia: this.mats.wall.clone() }
         this.roofMats.push(rm.roof, rm.wall, rm.fascia)
         const roof = buildRoof(rects, o.roof, H, rm, o.roofOpts)
         roof.visible = o.upTo === undefined || o.upTo === top
@@ -1896,3 +1961,177 @@ function levelsGround(levelY: Map<number, number>) {
   return best
 }
 
+
+// ---------------------------------------------------------------------------
+// House colours and finishing materials
+
+/** a box geometry less one face (by its group), and that face on its own; -1 keeps the box whole */
+function splitFace(g: THREE.BufferGeometry, group: number): [THREE.BufferGeometry, THREE.BufferGeometry | null] {
+  const n = g.toNonIndexed()
+  g.dispose()
+  const gr = n.groups.find((x) => x.materialIndex === group)
+  n.clearGroups()
+  if (!gr) return [n, null]
+  const slice = (keep: (i: number) => boolean) => {
+    const out = new THREE.BufferGeometry()
+    for (const name of ['position', 'normal', 'uv']) {
+      const a = n.getAttribute(name) as THREE.BufferAttribute
+      const vals: number[] = []
+      for (let i = 0; i < a.count; i++) if (keep(i)) for (let k = 0; k < a.itemSize; k++) vals.push(a.array[i * a.itemSize + k])
+      out.setAttribute(name, new THREE.Float32BufferAttribute(vals, a.itemSize))
+    }
+    return out
+  }
+  const inFace = (i: number) => i >= gr.start && i < gr.start + gr.count
+  const rest = slice((i) => !inFace(i)), face = slice(inFace)
+  n.dispose()
+  return [rest, face]
+}
+
+/** texture coordinates on an outside wall face: along the wall and up it, in tiles */
+function facadeUV(g: THREE.BufferGeometry, c: number, sn: number, tile: number) {
+  const pos = g.getAttribute('position') as THREE.BufferAttribute
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) * c + pos.getZ(i) * sn) / tile, pos.getY(i) / tile)
+  uv.needsUpdate = true
+}
+
+/** light grey textures for each facade: the chosen colour tints them */
+function facadeTex(f: Facade, seed = 21) {
+  const r = rng(seed)
+  return canvasTex((g, n) => {
+    const fill = (c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(x, y, w, h) }
+    const grey = (lo: number, hi: number) => { const v = Math.round(lo + r() * (hi - lo)); return `rgb(${v},${v},${v})` }
+    switch (f) {
+      case 'paint': fill('#fff', 0, 0, n, n); for (let i = 0; i < 400; i++) fill(`rgba(0,0,0,${0.015 + r() * 0.02})`, r() * n, r() * n, 2, 2); break
+      case 'textured':
+        fill('#f4f4f4', 0, 0, n, n)
+        for (let i = 0; i < 5000; i++) { fill(`rgba(${r() < 0.5 ? '0,0,0' : '255,255,255'},${0.05 + r() * 0.08})`, r() * n, r() * n, 1 + r() * 3, 1 + r() * 3) }
+        break
+      case 'stone': {
+        // random courses of stones with dark joints
+        fill('#5a5a5a', 0, 0, n, n)
+        let y = 0
+        while (y < n) {
+          const h = n / 8 + r() * (n / 10)
+          let x = -r() * n * 0.2
+          while (x < n) {
+            const w = n / 6 + r() * (n / 4)
+            const c = grey(185, 245)
+            for (const ox of [-n, 0, n]) for (const oy of [0, y + h > n ? -n : 0]) fill(c, x + ox + 2, y + oy + 2, w - 4, Math.min(h, n - y) - 4 + (oy ? 0 : 0))
+            x += w
+          }
+          y += h
+        }
+        for (let i = 0; i < 2500; i++) fill(`rgba(0,0,0,${r() * 0.06})`, r() * n, r() * n, 2, 2)
+        break
+      }
+      case 'timber': {
+        // vertical boards
+        const k = 8, bw = n / k
+        for (let i = 0; i < k; i++) {
+          fill(grey(170, 235), i * bw, 0, bw, n)
+          for (let j = 0; j < 30; j++) fill(`rgba(0,0,0,${0.04 + r() * 0.05})`, i * bw + r() * bw, 0, 1, n)
+          fill('rgba(0,0,0,0.55)', i * bw, 0, 2, n)
+        }
+        break
+      }
+      case 'brick': {
+        // running bond, 15 courses
+        fill('#c9c9c9', 0, 0, n, n)
+        const rows = 14, bh = n / rows, bw = n / 4
+        for (let j = 0; j < rows; j++) for (let i = -1; i < 5; i++) fill(grey(150, 215), i * bw + (j % 2 ? bw / 2 : 0) + 2, j * bh + 2, bw - 4, bh - 4)
+        break
+      }
+      case 'concrete': {
+        fill('#d8d8d6', 0, 0, n, n)
+        for (let i = 0; i < 3000; i++) fill(`rgba(0,0,0,${r() * 0.05})`, r() * n, r() * n, 2, 2)
+        // board marks and panel joints with tie holes
+        for (let j = 0; j < 8; j++) fill('rgba(0,0,0,0.05)', 0, (j * n) / 8, n, 1)
+        fill('rgba(0,0,0,0.25)', 0, 0, n, 2); fill('rgba(0,0,0,0.25)', 0, 0, 2, n)
+        for (const [x, y] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.arc(x * n, y * n, 3, 0, 7); g.fill() }
+        break
+      }
+      case 'coral': {
+        fill('#f3f1ec', 0, 0, n, n)
+        for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(0,0,0,${0.04 + r() * 0.1})`; g.beginPath(); g.arc(r() * n, r() * n, 1 + r() * 3.5, 0, 7); g.fill() }
+        for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(120,100,70,${r() * 0.06})`; g.beginPath(); g.arc(r() * n, r() * n, 10 + r() * 30, 0, 7); g.fill() }
+        break
+      }
+    }
+  }, 512)
+}
+
+/** light grey roof textures; u runs across the slope (0.76 m a repeat), v up it (1 m of height a repeat) */
+function roofTex(k: RoofMat) {
+  const r = rng(9)
+  return canvasTex((g, n) => {
+    const fill = (c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(x, y, w, h) }
+    switch (k) {
+      case 'mabati': {
+        const grd = g.createLinearGradient(0, 0, n, 0)
+        for (let i = 0; i <= 8; i++) grd.addColorStop(i / 8, i % 2 ? '#b8b8b8' : '#ffffff')
+        g.fillStyle = grd; g.fillRect(0, 0, n, n)
+        break
+      }
+      case 'seam': fill('#e8e8e8', 0, 0, n, n); for (const x of [0, 0.5]) { fill('#9a9a9a', x * n, 0, 3, n); fill('#ffffff', x * n + 3, 0, 2, n) } break
+      case 'clay': case 'ctile': case 'stonecoat': {
+        // rows of tiles, each row shaded towards its lower edge; clay tiles also rounded across
+        const rows = 7, cols = k === 'clay' ? 3 : 2, rh = n / rows, cw = n / cols
+        for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+          const x = i * cw + (j % 2 && k !== 'clay' ? cw / 2 : 0)
+          for (const ox of [0, -n]) {
+            const grd = k === 'clay' ? g.createLinearGradient(x + ox, 0, x + ox + cw, 0) : g.createLinearGradient(0, j * rh, 0, (j + 1) * rh)
+            const base = 200 + Math.round(r() * 40)
+            grd.addColorStop(0, `rgb(${base - 70},${base - 70},${base - 70})`)
+            grd.addColorStop(0.5, `rgb(${base},${base},${base})`)
+            grd.addColorStop(1, `rgb(${base - 60},${base - 60},${base - 60})`)
+            g.fillStyle = grd
+            g.fillRect(x + ox, j * rh, cw, rh)
+          }
+        }
+        for (let j = 0; j < rows; j++) fill('rgba(0,0,0,0.45)', 0, (j + 1) * rh - 3, n, 3)
+        if (k === 'stonecoat') for (let i = 0; i < 6000; i++) fill(`rgba(${r() < 0.5 ? '0,0,0' : '255,255,255'},0.12)`, r() * n, r() * n, 1.5, 1.5)
+        break
+      }
+    }
+  })
+}
+
+interface PalMats {
+  outer: THREE.Material
+  accent: THREE.Material | null
+  tile: number
+  accentTile: number
+  inner: THREE.Material
+  gable: THREE.Material
+  roof: THREE.Material
+  frame: THREE.Material
+  door: THREE.Material
+  dispose(): void
+}
+
+function makePalMats(p: Palette, finishWall: string): PalMats {
+  const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.85, ...o })
+  const fd = facadeOf(p.facade), ad = p.accent !== 'none' ? facadeOf(p.accent) : null
+  const outerTex = facadeTex(p.facade)
+  const accentTex = ad ? facadeTex(ad.id, 33) : null
+  const rTex = roofTex(p.roofMat)
+  const metal = p.roofMat === 'mabati' || p.roofMat === 'seam'
+  const out: PalMats = {
+    outer: std({ map: outerTex, color: p.walls, roughness: fd.rough }),
+    accent: ad ? std({ map: accentTex!, color: p.accentColour, roughness: ad.rough }) : null,
+    tile: fd.tile,
+    accentTile: ad?.tile ?? fd.tile,
+    inner: std({ color: p.interior ?? finishWall, roughness: 0.92 }),
+    gable: std({ map: outerTex, color: p.walls, roughness: fd.rough, side: THREE.DoubleSide }),
+    roof: std({ map: rTex, color: p.roof, roughness: metal ? 0.5 : 0.8, metalness: metal ? 0.35 : 0, side: THREE.DoubleSide }),
+    frame: std({ color: p.frames, roughness: 0.5, metalness: 0.2 }),
+    door: std({ color: p.door, roughness: 0.4, metalness: 0.15 }),
+    dispose() {
+      for (const m of [out.outer, out.accent, out.inner, out.gable, out.roof, out.frame, out.door]) m?.dispose()
+      for (const t of [outerTex, accentTex, rTex]) t?.dispose()
+    },
+  }
+  return out
+}

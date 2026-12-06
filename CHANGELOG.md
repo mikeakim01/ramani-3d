@@ -3,6 +3,22 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## House colours and finishing materials (6 December 2026)
+
+### Added
+- **Colours** button in the 3D view (an icon in the phone tab bar) opens a Colours & materials panel beside the model (a sheet on phones). Every choice shows at once, can be undone, and moves the estimate at the foot of the panel.
+  - **Seven ready-made palettes**: Coastal white, Savanna sand, Charcoal and timber, Zanzibar coral, Kilimanjaro stone, Red earth brick, Modern concrete.
+  - **Outside walls**: smooth paint, textured render, stone cladding, timber cladding, face brick, fair-faced concrete or coral stone, in a range of house paints or any colour.
+  - **Feature finish**: a second material on the ground floor or the floors above (a stone base, a timber-clad upper floor).
+  - **Roof**: corrugated sheets (mabati), standing seam, clay tiles, concrete tiles or stone-coated tiles, each in its colours.
+  - **Windows, doors and inside walls**: frame colour, front door colour, and inside wall colour.
+  - **Floors**: ceramic, large porcelain, terrazzo, marble, oak, walnut, herringbone, vinyl, polished concrete, carpet or decking, by kind of room in the panel, and room by room on the Rooms step.
+- **The bill follows the materials**: the facade (split between the main and feature finish), the roof covering and each floor material get their own lines and prices (19 new prices, estimates to check with suppliers). Modern interior finishes now bill their timber, herringbone, marble and porcelain floors. A void's area comes off the slab and the floor.
+- Tests: `palette.test.ts` (4) and 11 more checks in `tests/e2e/demos.py` (55).
+
+### Notes
+- Projects without colours chosen look and cost exactly as before. "Back to the finish’s look" removes the palette.
+
 ## Demo buildings, interior finishes and the cutaway (6 December 2026)
 
 ### Added

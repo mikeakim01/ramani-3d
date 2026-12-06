@@ -1,4 +1,5 @@
 import type { FinishId } from './finish'
+import type { FloorMat } from './palette'
 
 /** Plan model. All geometry is in plan-image pixels; `scale` (metres per pixel) turns it into metres. */
 
@@ -88,6 +89,8 @@ export interface RoomLabel {
   type: RoomType
   /** interior finish of this room, when it differs from the house's (finish.ts) */
   finish?: FinishId
+  /** this room's floor material, when chosen (palette.ts) */
+  floor?: FloorMat
 }
 
 /** A room found by flood fill (derived, never stored). */

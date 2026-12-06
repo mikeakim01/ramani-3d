@@ -14,6 +14,10 @@ export type PriceKey =
   | 'doorInt' | 'doorExt' | 'doorDouble' | 'doorSliding' | 'winCasement' | 'winSliding' | 'winFixed' | 'winLouvre' | 'grille'
   | 'electrical' | 'plumbing' | 'sanitary' | 'sink'
   | 'fundi' | 'helper'
+  // finishing materials chosen in House colours and materials (supplied and fixed, per m²)
+  | 'textureCoat' | 'stoneClad' | 'timberClad' | 'brickClad' | 'concSeal' | 'coralClad'
+  | 'seamSheet' | 'clayTile' | 'concTile' | 'stoneCoat'
+  | 'porcelain' | 'terrazzo' | 'marbleFloor' | 'woodFloor' | 'herringFloor' | 'vinyl' | 'polishConc' | 'carpet' | 'decking'
 
 export interface Price {
   key: PriceKey
@@ -71,6 +75,25 @@ export const PRICES: Price[] = [
   { key: 'plumbing', group: 'Services', label: 'Plumbing: water supply and drainage pipework (per m² of floor)', unit: 'm²', rate: 20000, basis: ESTIMATE },
   { key: 'sanitary', group: 'Services', label: 'Bathroom fittings: WC, basin, shower, taps', unit: 'set', rate: 1500000, basis: ESTIMATE },
   { key: 'sink', group: 'Services', label: 'Kitchen sink with taps', unit: 'nr', rate: 400000, basis: ESTIMATE },
+  { key: 'textureCoat', group: 'Finishes', label: 'Textured render coat with exterior paint, applied', unit: 'm²', rate: 18000, basis: ESTIMATE },
+  { key: 'stoneClad', group: 'Finishes', label: 'Natural stone cladding, supplied and fixed', unit: 'm²', rate: 85000, basis: ESTIMATE },
+  { key: 'timberClad', group: 'Finishes', label: 'Hardwood board cladding on battens, supplied and fixed', unit: 'm²', rate: 95000, basis: ESTIMATE },
+  { key: 'brickClad', group: 'Finishes', label: 'Face brick slip cladding, supplied and fixed', unit: 'm²', rate: 65000, basis: ESTIMATE },
+  { key: 'concSeal', group: 'Finishes', label: 'Concrete-look render with clear sealer, applied', unit: 'm²', rate: 22000, basis: ESTIMATE },
+  { key: 'coralClad', group: 'Finishes', label: 'Coral stone facing, lime-washed, supplied and fixed', unit: 'm²', rate: 70000, basis: ESTIMATE },
+  { key: 'seamSheet', group: 'Roofing', label: 'Standing seam metal roofing, gauge 26, fixed', unit: 'm²', rate: 38000, basis: ESTIMATE },
+  { key: 'clayTile', group: 'Roofing', label: 'Clay roof tiles with battens, fixed', unit: 'm²', rate: 55000, basis: ESTIMATE },
+  { key: 'concTile', group: 'Roofing', label: 'Concrete roof tiles with battens, fixed', unit: 'm²', rate: 40000, basis: ESTIMATE },
+  { key: 'stoneCoat', group: 'Roofing', label: 'Stone-coated steel roof tiles with battens, fixed', unit: 'm²', rate: 45000, basis: ESTIMATE },
+  { key: 'porcelain', group: 'Finishes', label: 'Large-format porcelain floor tiles, laid', unit: 'm²', rate: 55000, basis: ESTIMATE },
+  { key: 'terrazzo', group: 'Finishes', label: 'Terrazzo floor, cast, ground and polished', unit: 'm²', rate: 60000, basis: ESTIMATE },
+  { key: 'marbleFloor', group: 'Finishes', label: 'Marble floor tiles, laid and honed', unit: 'm²', rate: 120000, basis: ESTIMATE },
+  { key: 'woodFloor', group: 'Finishes', label: 'Engineered timber floor boards, laid', unit: 'm²', rate: 85000, basis: ESTIMATE },
+  { key: 'herringFloor', group: 'Finishes', label: 'Herringbone oak parquet, laid and sealed', unit: 'm²', rate: 110000, basis: ESTIMATE },
+  { key: 'vinyl', group: 'Finishes', label: 'SPC vinyl planks on underlay, laid', unit: 'm²', rate: 38000, basis: ESTIMATE },
+  { key: 'polishConc', group: 'Finishes', label: 'Polished concrete topping, sealed', unit: 'm²', rate: 45000, basis: ESTIMATE },
+  { key: 'carpet', group: 'Finishes', label: 'Carpet on underlay, fitted', unit: 'm²', rate: 35000, basis: ESTIMATE },
+  { key: 'decking', group: 'Finishes', label: 'Hardwood decking on bearers, laid', unit: 'm²', rate: 90000, basis: ESTIMATE },
   { key: 'fundi', group: 'Labour', label: 'Skilled tradesman (fundi)', unit: 'day', rate: 30000, basis: 'TZS 15,000–50,000 a day by skill (EstimationQS, 2025)' },
   { key: 'helper', group: 'Labour', label: 'Labourer (msaidizi)', unit: 'day', rate: 15000, basis: 'TZS 15,000–50,000 a day by skill (EstimationQS, 2025)' },
 ]
@@ -126,6 +149,10 @@ export const SWAHILI: Partial<Record<PriceKey, string>> = {
   gypsumWall: 'Ukuta wa gypsum', doorInt: 'Mlango wa ndani na fremu', doorExt: 'Mlango wa nje / wa chuma', doorDouble: 'Mlango wa milango miwili',
   doorSliding: 'Mlango wa aluminium wa kuteleza', winCasement: 'Dirisha la aluminium (casement)', winSliding: 'Dirisha la aluminium la kuteleza',
   winFixed: 'Dirisha la aluminium lisilofunguka', winLouvre: 'Dirisha la louvre', grille: 'Grili za madirisha', sanitary: 'Seti ya choo (WC, sinki, bafu, bomba)', sink: 'Sinki ya jikoni',
+  stoneClad: 'Mawe ya kupamba ukuta (cladding)', timberClad: 'Mbao za kupamba ukuta', brickClad: 'Tofali za kupamba (face brick)', coralClad: 'Mawe ya matumbawe',
+  seamSheet: 'Bati la standing seam', clayTile: 'Vigae vya udongo vya paa', concTile: 'Vigae vya saruji vya paa', stoneCoat: 'Bati la vigae (stone-coated)',
+  porcelain: 'Vigae vya porcelain (600 × 1200)', terrazzo: 'Sakafu ya terrazzo', marbleFloor: 'Marumaru ya sakafu', woodFloor: 'Sakafu ya mbao', herringFloor: 'Sakafu ya mbao (herringbone)',
+  vinyl: 'Sakafu ya vinyl (SPC)', carpet: 'Zulia la sakafu', decking: 'Mbao za deki',
 }
 export const SW_UNIT: Record<string, string> = { bag: 'mifuko', 'm³': 'm³', nr: 'pcs', 'm²': 'm²', m: 'mita', kg: 'kilo', bucket: 'ndoo', set: 'seti', day: 'siku' }
 
@@ -139,5 +166,8 @@ export const SHOP_OF: Record<PriceKey, Shop> = {
   winCasement: 'aluminium', winSliding: 'aluminium', winFixed: 'aluminium', winLouvre: 'aluminium', doorSliding: 'aluminium',
   doorInt: 'carpentry', doorExt: 'carpentry', doorDouble: 'carpentry', trusses: 'carpentry', fascia: 'carpentry', formwork: 'carpentry',
   ceiling: 'contractor', gypsumWall: 'contractor', electrical: 'contractor', plumbing: 'contractor', fundi: 'contractor', helper: 'contractor',
+  textureCoat: 'contractor', stoneClad: 'quarry', timberClad: 'carpentry', brickClad: 'blocks', concSeal: 'contractor', coralClad: 'quarry',
+  seamSheet: 'hardware', clayTile: 'hardware', concTile: 'hardware', stoneCoat: 'hardware',
+  porcelain: 'tiles', terrazzo: 'contractor', marbleFloor: 'tiles', woodFloor: 'carpentry', herringFloor: 'carpentry', vinyl: 'tiles', polishConc: 'contractor', carpet: 'tiles', decking: 'carpentry',
 }
 export const SHOPS: [Shop, string][] = [['hardware', 'Hardware'], ['blocks', 'Block yard'], ['quarry', 'Sand and aggregate'], ['tiles', 'Tiles and sanitary'], ['aluminium', 'Aluminium windows'], ['carpentry', 'Carpentry'], ['contractor', 'Sub-contractors']]

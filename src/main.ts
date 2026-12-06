@@ -23,6 +23,8 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
 import { darkChrome } from './chrome'
 import { FINISHES, finishOf, type FinishId } from './finish'
 import { DEMOS, demoById, demoFacts, demoProject } from './demos'
+import { PalettePanel } from './palette-panel'
+import { FLOOR_MATS, type FloorMat } from './palette'
 
 {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -48,6 +50,7 @@ import { DEMOS, demoById, demoFacts, demoProject } from './demos'
   let step = 1
   let reached = 1
   let isDemo = false
+  let palPanel: PalettePanel | null = null
   let analysing = false
   let aiReady = false
   let sens = 1
@@ -145,7 +148,7 @@ import { DEMOS, demoById, demoFacts, demoProject } from './demos'
       alertBox('This browser or device can’t show 3D (WebGL is off or unsupported). Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration.')
       n = Math.min(7, Math.max(2, reached))
     }
-    if (n !== 8) closeEnvStudio()
+    if (n !== 8) { closeEnvStudio(); palPanel?.close() }
     if (n !== step && n >= 2 && n <= 7) setSheet('half')
     step = n
     reached = Math.max(reached, n)
@@ -942,7 +945,14 @@ import { DEMOS, demoById, demoFacts, demoProject } from './demos'
           fin.append(new Option(`House finish (${finishOf(P().finish).name})`, ''), ...FINISHES.map((f) => new Option(f.name, f.id)))
           fin.value = lv().labels.find((l) => l.id === r.labelId)?.finish ?? ''
           fin.onchange = () => { const l = labelFor(r); if (fin.value) l.finish = fin.value as FinishId; else delete l.finish; commit('Room finish') }
-          c.append(top, row, fin)
+          // and its own floor
+          const fl = document.createElement('select')
+          fl.className = 'fin-sel'
+          fl.setAttribute('aria-label', 'Room floor')
+          fl.append(new Option('Floor: as the house', ''), ...FLOOR_MATS.map((m) => new Option(`Floor: ${m.name}`, m.id)))
+          fl.value = lv().labels.find((l) => l.id === r.labelId)?.floor ?? ''
+          fl.onchange = () => { const l = labelFor(r); if (fl.value) l.floor = fl.value as FloorMat; else delete l.floor; commit('Room floor') }
+          c.append(top, row, fin, fl)
           c.onclick = (e) => { if ((e.target as HTMLElement).closest('input,select')) return; editor.select({ kind: 'room', id: r.id }) }
           list.append(c)
         }
@@ -1399,6 +1409,7 @@ import { DEMOS, demoById, demoFacts, demoProject } from './demos'
   /** the roof controls show what the project has; pitch only for sloping roofs */
   function syncRoofHud() {
     ;($('finish') as HTMLSelectElement).value = P().finish ?? 'classic'
+    palPanel?.render()
     syncHeight()
     const r = P().roof
     ;($('roof') as HTMLSelectElement).value = r.style
@@ -1485,6 +1496,15 @@ import { DEMOS, demoById, demoFacts, demoProject } from './demos'
     }
     $('save').onclick = saveProjectFile
     $('drawings').onclick = () => void openDrawings()
+    $('palette').onclick = () => {
+      if (palPanel) { palPanel.close(); return }
+      palPanel = new PalettePanel({ project: P, commit: (l) => commit(l), parent: $('studio'), onClose: () => { palPanel = null; $('palette').classList.remove('on'); viewer?.setInset(0, 0) } })
+      $('palette').classList.add('on')
+      // the model moves into the part of the screen the panel leaves
+      const r = palPanel.el.getBoundingClientRect()
+      if (innerWidth > 860) viewer?.setInset(innerWidth - r.left + 8, 0)
+      else viewer?.setInset(0, innerHeight - r.top)
+    }
     $('cost').onclick = async () => {
       const { openCost } = await import('./boq/panel')
       costPanel = openCost({ project: P, commit: (l) => commit(l), save: saveFile, status, slug })

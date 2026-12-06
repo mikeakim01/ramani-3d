@@ -22,6 +22,8 @@ import { coreOf, wallType } from '../build/walltypes'
 import { wallOutlines } from '../drawing/plan'
 import { STALE_DAYS, ageDays, isEstimate, pricesOf, priceByKey, uncertainty, type PriceInfo, type PriceKey } from './prices'
 import type { RequestLine } from './quotes'
+import { chosenFloor, facadeOf, finishFloor, floorMatOf, roofMatOf, type FloorMat } from '../palette'
+import { finishOf, floorKey } from '../finish'
 
 export interface BoqSettings {
   /** the project's own prices (TZS) */
@@ -142,7 +144,11 @@ function roomPerimeter(rects: { x: number; y: number; w: number; h: number }[]) 
 export interface Measured {
   walling: Record<string, number>
   render: number
+  /** of which on the ground floor (a feature finish there, or above it) */
+  renderGround: number
   plaster: number
+  /** floor finishes by material (none: ceramic tiles, the usual) */
+  floorBy: Map<FloorMat, number>
   /** wall tiles (wet rooms to 1.8 m, kitchen splashbacks) */
   wallTiles: number
   floors: number
@@ -171,7 +177,7 @@ const WIN_NAME: Record<string, string> = { casement: 'casement', sliding: 'slidi
 
 export function measure(p: Project): Measured {
   const m: Measured = {
-    walling: {}, render: 0, plaster: 0, wallTiles: 0, floors: 0, screedOnly: 0, skirting: 0, ceilings: 0, soffits: 0, gfa: 0, baths: 0, kitchens: 0,
+    walling: {}, render: 0, renderGround: 0, floorBy: new Map(), plaster: 0, wallTiles: 0, floors: 0, screedOnly: 0, skirting: 0, ceilings: 0, soffits: 0, gfa: 0, baths: 0, kitchens: 0,
     footingLength: 0, groundArea: 0, slabVolume: 0, slabArea: 0, ringBeam: 0, stairVolume: 0,
     roof: { slope: 0, plan: 0, ridges: 0, eaves: 0, gables: 0, flatSlab: 0, flatArea: 0, parapet: 0, style: p.roof.style },
     doors: new Map(), windows: new Map(),
@@ -226,6 +232,7 @@ export function measure(p: Project): Measured {
       for (const h of poly.slice(1)) inner += ringLen(openRing(h))
     }
     m.render += Math.max(0, outer * H - extOpen)
+    if (li === ground) m.renderGround += Math.max(0, outer * H - extOpen)
     m.plaster += Math.max(0, inner * H - extOpen - 2 * intOpen)
     m.ringBeam += masonry.reduce((s, w) => s + len(w), 0) * 0.2 * 0.2
     const rings = footprintRings(lv.walls)
@@ -238,7 +245,7 @@ export function measure(p: Project): Measured {
     // the slab under an upper floor, less the stair holes
     const below = levelBelow(p, li)
     if (below !== undefined) {
-      const holes = (p.levels[below].stairs ?? []).reduce((s, st) => s + ringArea(stairShape(st, storeyRise(p, below)).outline), 0)
+      const holes = (p.levels[below].stairs ?? []).reduce((s, st) => s + ringArea(stairShape(st, storeyRise(p, below)).outline), 0) + (lv.voids ?? []).reduce((s, v) => s + v.w * v.h, 0)
       const t = lv.slab ?? 0.15
       m.slabArea += Math.max(0, area - holes)
       m.slabVolume += Math.max(0, area - holes) * t
@@ -252,11 +259,20 @@ export function measure(p: Project): Measured {
     const rooms = findRooms(planOfLevel(lv, underlayOf(p, lv)))
     const doorWidths = lv.walls.reduce((s, w) => s + w.openings.filter((o) => o.kind === 'door').reduce((t, o) => t + o.w * (ext.has(w.id) ? 1 : 2), 0), 0)
     let per = 0
+    const fin = finishOf(p.finish)
     for (const r of rooms) {
       const rp = roomPerimeter(r.rects)
       per += rp
-      if (r.type === 'garage' || r.type === 'store') m.screedOnly += r.area
-      else m.floors += r.area
+      // a double-height void has no floor
+      const voidArea = (lv.voids ?? []).reduce((s, v) => s + r.rects.reduce((t, q) => t + Math.max(0, Math.min(q.x + q.w, v.x + v.w) - Math.max(q.x, v.x)) * Math.max(0, Math.min(q.y + q.h, v.y + v.h) - Math.max(q.y, v.y)), 0), 0)
+      const area = Math.max(0, r.area - voidArea)
+      const label = lv.labels.find((l) => l.id === r.labelId)
+      const fm = chosenFloor(p.palette, label, r.type, r.name) ?? finishFloor(label?.finish ?? p.finish, finishOf(label?.finish ?? fin.id).floors[floorKey(r.type, r.name)])
+      if ((r.type === 'garage' || r.type === 'store') && !fm) m.screedOnly += area
+      else {
+        m.floors += area
+        if (fm && fm !== 'ceramic') m.floorBy.set(fm, (m.floorBy.get(fm) ?? 0) + area)
+      }
       if (r.type === 'bath') { m.wallTiles += rp * 1.8; m.baths++ }
       if (r.type === 'kitchen') { m.wallTiles += (rp / 2) * 0.6; m.kitchens++ }
       // overhead: a ceiling under the roof, or the slab of the floor above
@@ -360,7 +376,9 @@ export function buildBoq(p: Project, s: BoqSettings = {}): Boq {
     item('D4', 'Torch-on waterproofing membrane with upstands at parapets', 'm²', m.roof.flatArea, R.membrane)
   } else if (p.roof.style !== 'none') {
     item('D1', 'Treated timber trusses, wall plates and purlins (measured on plan)', 'm²', m.roof.plan, R.trusses)
-    item('D2', `Pre-painted gauge 28 roofing sheets on purlins (sloping area at ${p.roof.pitch ?? (p.roof.style === 'shed' ? 8 : 25)}°, laps allowed)`, 'm²', m.roof.slope, R.sheets)
+    const rm = p.palette && p.palette.roofMat !== 'mabati' ? roofMatOf(p.palette.roofMat) : null
+    if (rm) item('D2', `${rm.desc} (sloping area at ${p.roof.pitch ?? (p.roof.style === 'shed' ? 8 : 25)}°, laps allowed)`, 'm²', m.roof.slope, [{ k: rm.price, q: 1 }])
+    else item('D2', `Pre-painted gauge 28 roofing sheets on purlins (sloping area at ${p.roof.pitch ?? (p.roof.style === 'shed' ? 8 : 25)}°, laps allowed)`, 'm²', m.roof.slope, R.sheets)
     item('D3', 'Ridge and hip capping', 'm', m.roof.ridges, R.ridge)
     item('D4', 'Fascia and barge boards, 225 × 25 mm, painted', 'm', m.roof.eaves, R.fascia)
     item('D5', 'PVC gutters with downpipes to the eaves', 'm', m.roof.eaves, R.gutter)
@@ -385,11 +403,29 @@ export function buildBoq(p: Project, s: BoqSettings = {}): Boq {
   item('F3', 'Plaster 12 mm to concrete soffits', 'm²', m.soffits, R.soffit)
   item('F4', 'Gypsum board ceilings on brandering under the roof', 'm²', m.ceilings, R.ceiling)
   item('F5', 'Cement-sand screed 30 mm to floors', 'm²', m.floors + m.screedOnly, R.screed)
-  item('F6', 'Ceramic floor tiles on adhesive, grouted', 'm²', m.floors, R.floorTile)
+  const special = [...m.floorBy.values()].reduce((a, b) => a + b, 0)
+  item('F6', 'Ceramic floor tiles on adhesive, grouted', 'm²', Math.max(0, m.floors - special), R.floorTile)
   item('F7', 'Tile skirting 100 mm', 'm', m.skirting, R.skirting)
   item('F8', 'Ceramic wall tiles: bathrooms to 1.8 m, kitchen splashbacks 600 mm', 'm²', m.wallTiles, R.wallTile)
   item('F9', 'Emulsion paint, three coats, to plastered walls, soffits and ceilings', 'm²', Math.max(0, m.plaster - m.wallTiles) + m.soffits + m.ceilings, R.emulsion)
-  item('F10', 'Exterior weathercoat paint, two coats, to rendered walls', 'm²', m.render + m.roof.gables, R.weathercoat)
+  // the outside finish: paint, or the material chosen (with a feature finish on the ground or upper floors)
+  const pal = p.palette
+  const outside = m.render + m.roof.gables
+  const accentArea = pal && pal.accent !== 'none' ? (pal.accentOn === 'ground' ? m.renderGround : m.render - m.renderGround) : 0
+  const faces: [string, number][] = pal ? [[pal.facade, outside - accentArea], ...(accentArea > 0 ? [[pal.accent, accentArea] as [string, number]] : [])] : [['paint', outside]]
+  const byFacade = new Map<string, number>()
+  for (const [f, a] of faces) byFacade.set(f, (byFacade.get(f) ?? 0) + a)
+  let fn = 10
+  for (const [f, a] of byFacade) {
+    const d = facadeOf(f as Parameters<typeof facadeOf>[0])
+    if (f === 'paint') item(`F${fn++}`, 'Exterior weathercoat paint, two coats, to rendered walls', 'm²', a, R.weathercoat)
+    else item(`F${fn++}`, d.desc, 'm²', a, [{ k: d.price, q: 1 }])
+  }
+  // floor finishes other than ceramic tiles
+  for (const [fm, a] of [...m.floorBy].sort((x, y) => y[1] - x[1])) {
+    const d = floorMatOf(fm)
+    if (d?.price) item(`F${fn++}`, d.desc, 'm²', a, [{ k: d.price, q: 1 }])
+  }
 
   section('G', 'Services (allowances)')
   item('G1', 'Electrical installation complete, measured on the gross floor area', 'm²', m.gfa, [{ k: 'electrical', q: 1 }])

@@ -91,6 +91,30 @@ with sync_playwright() as p:
 
     pg.evaluate('window.ramani.goStep(8)'); pg.wait_for_timeout(2500)
     check('Back in 3D after editing', pg.locator('#model canvas').count() == 1)
+
+    # house colours and materials
+    pg.click('#palette'); pg.wait_for_selector('#palPanel', timeout=5000); pg.wait_for_timeout(300)
+    check('Colours: the panel opens beside the model', pg.is_visible('#palPanel') and pg.locator('.pal-preset').count() == 7)
+    pg.click('[data-preset=savanna]'); pg.wait_for_timeout(1500)
+    pal = pg.evaluate('window.ramani.project.palette')
+    check('Colours: a preset sets walls, feature, roof, frames and door', pal['preset'] == 'savanna' and pal['facade'] == 'textured' and pal['accent'] == 'stone' and pal['roofMat'] == 'clay')
+    pg.click('.pal-chips[data-name=facade] [data-v=brick]'); pg.wait_for_timeout(1200)
+    pal = pg.evaluate('window.ramani.project.palette')
+    check('Colours: choosing face brick changes the facade and its colour', pal['facade'] == 'brick' and pal['walls'] == '#a4553a' and 'preset' not in pal)
+    pg.click('.pal-swatches[data-name=frames] [data-hex="#f2f0ea"]'); pg.wait_for_timeout(1000)
+    check('Colours: frame colour', pg.evaluate('window.ramani.project.palette.frames') == '#f2f0ea')
+    pg.select_option('#palPanel select[data-zone=living]', 'marble'); pg.wait_for_timeout(1000)
+    check('Colours: floors by kind of room', pg.evaluate('window.ramani.project.palette.floors.living') == 'marble')
+    pg.wait_for_function('document.querySelector(".pal-est b")', timeout=10000)
+    check('Colours: the estimate follows the materials', 'TZS' in pg.inner_text('.pal-est'), pg.inner_text('.pal-est'))
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(1000)
+    check('Colours: undo works and the panel follows', pg.evaluate('(window.ramani.project.palette.floors || {}).living') is None and pg.input_value('#palPanel select[data-zone=living]') == '')
+    pg.click('#palPanel .pal-head button'); pg.wait_for_timeout(300)
+    check('Colours: Done closes the panel', pg.locator('#palPanel').count() == 0)
+    pg.click('#cost'); pg.wait_for_selector('#boqDlg', timeout=10000); pg.wait_for_timeout(400)
+    bill = pg.inner_text('#boqDlg')
+    check('Cost: the bill has the brick, the stone feature and the clay tiles', 'Face brick slip cladding' in bill and 'Natural stone cladding' in bill and 'Clay roof tiles' in bill)
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
     check('No page errors', not errs, '; '.join(errs[:3]))
 
     # phones: the gallery scrolls sideways inside the page, nothing else does
@@ -101,6 +125,9 @@ with sync_playwright() as p:
     check('Phone: demo cards scroll in their row', mp.evaluate('(() => { const r = document.querySelector("#demoRow"); return r.scrollWidth > r.clientWidth })()'))
     mp.locator('[data-demo=townhouse]').tap(); mp.wait_for_timeout(1500)
     check('Phone: a demo opens in 3D with the controls on screen', mp.evaluate('(() => { const e = document.querySelector("#tCut + span").getBoundingClientRect(); return e.bottom <= innerHeight && e.width > 0 })()'))
+    check('Phone: six actions in the tab bar, all on screen', mp.evaluate('[...document.querySelectorAll(".hud-actions .hud-btn")].every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 })'))
+    mp.locator('#palette').tap(); mp.wait_for_timeout(600)
+    check('Phone: colours open as a sheet with Done on screen', mp.evaluate('(() => { const r = document.querySelector("#palPanel .pal-head button").getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })()'))
     browser.close()
 
 ok = sum(1 for r in results if r[1])
