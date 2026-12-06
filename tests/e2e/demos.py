@@ -18,7 +18,7 @@ def check(name, ok, detail=''):
     results.append((name, bool(ok), detail))
     print(f"{'PASS' if ok else 'FAIL'}  {name}{'  — ' + detail if detail else ''}", flush=True)
 
-EXPECT = {'villa': (2, 'gallery'), 'flats': (4, 'warm'), 'mansion': (2, 'dark'), 'townhouse': (3, 'gallery'), 'bungalow': (2, 'warm')}
+EXPECT = {'villa': (2, 'gallery'), 'flats': (4, 'warm'), 'mansion': (2, 'dark'), 'townhouse': (3, 'white'), 'bungalow': (2, 'warm')}
 
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
@@ -126,6 +126,13 @@ with sync_playwright() as p:
     mp.locator('[data-demo=townhouse]').tap(); mp.wait_for_timeout(1500)
     check('Phone: a demo opens in 3D with the controls on screen', mp.evaluate('(() => { const e = document.querySelector("#tCut + span").getBoundingClientRect(); return e.bottom <= innerHeight && e.width > 0 })()'))
     check('Phone: six actions in the tab bar, all on screen', mp.evaluate('[...document.querySelectorAll(".hud-actions .hud-btn")].every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 })'))
+    mp.locator('#dockMin').tap(); mp.wait_for_timeout(500)
+    folded = mp.evaluate('(() => { const d = document.querySelector("#dock").getBoundingClientRect(); return { h: d.height, actions: getComputedStyle(document.querySelector(".hud-actions")).display, walk: document.querySelector("#walk").getBoundingClientRect().width } })()')
+    check('Phone: the controls fold down to Orbit / Walk in', folded['actions'] == 'none' and folded['walk'] > 0 and folded['h'] < 140, str(folded))
+    mp.reload(); mp.wait_for_timeout(800); mp.locator('[data-demo=townhouse]').tap(); mp.wait_for_timeout(1500)
+    check('Phone: they stay folded next time', mp.evaluate('document.querySelector("#dock").classList.contains("min")'))
+    mp.locator('#dockMin').tap(); mp.wait_for_timeout(500)
+    check('Phone: and open again', mp.evaluate('!document.querySelector("#dock").classList.contains("min")') and mp.get_attribute('#dockMin', 'aria-expanded') == 'true')
     mp.locator('#palette').tap(); mp.wait_for_timeout(600)
     check('Phone: colours open as a sheet with Done on screen', mp.evaluate('(() => { const r = document.querySelector("#palPanel .pal-head button").getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })()'))
     browser.close()

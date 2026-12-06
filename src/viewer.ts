@@ -611,11 +611,12 @@ export class Viewer {
         const r = Math.max(...q.corners.map((k) => Math.hypot(k.x - c.x, k.y - c.y))) * s
         blockers.push({ x: X(c.x), z: Z(c.y), r: r + 0.15, tallOnly: false })
       }
+      const wallSegs = lv.walls.map((w) => ({ ax: X(w.a.x), az: Z(w.a.y), bx: X(w.b.x), bz: Z(w.b.y) }))
       // nothing stands over a void
       for (const v of voids) for (let x = v.x + 0.2; x < v.x + v.w; x += 0.4) for (let y = v.y + 0.2; y < v.y + v.h; y += 0.4) blockers.push({ x: X(x), z: Z(y), r: 0.3, tallOnly: false })
       for (const z of furnitureZones(lv, lvRooms)) {
         const zf = finishOf(z.finish ?? fin.id)
-        const zone = furnish(target, z, X, Z, s, this.matsFor(zf.id), blockers, lv.elevation, zf, H)
+        const zone = furnish(target, z, X, Z, s, this.matsFor(zf.id), blockers, lv.elevation, zf, H, wallSegs)
         // lights on the ceiling: cove strips, track spots, a ring light
         if (!voids.some((v) => overlaps(v, z))) {
           const fit = fittings(z, X, Z, s, this.matsFor(zf.id), zf, H)
@@ -1520,6 +1521,12 @@ function makeMaterials(f: Finish) {
     shade: std({ color: f.pendants === 'brass' ? 0xb08d57 : f.pendants === 'globe' ? 0xf4efe6 : 0x161618, roughness: 0.35, metalness: f.pendants === 'brass' ? 0.8 : 0.3 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0xfff6e6, emissive: 0xffd9a0, emissiveIntensity: 1.6, roughness: 0.3 }),
     cove: new THREE.MeshBasicMaterial({ color: 0xffd7a1 }),
+    islandTop: f.look ? stone(f.look.islandTop, 0.25, 13) : std({ color: f.island.colour, roughness: 0.6 }),
+    stool: std({ color: f.look?.stool ?? f.fabric, roughness: 0.6 }),
+    /** clear glass globes round a warm bulb */
+    glassLamp: new THREE.MeshStandardMaterial({ color: 0xfff4e0, emissive: 0xffc98a, emissiveIntensity: 0.35, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.38, depthWrite: false }),
+    flame: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
+    pot: std({ color: 0x1c1c1e, roughness: 0.5 }),
   }
 }
 type Mats = ReturnType<typeof makeMaterials>
@@ -1530,7 +1537,7 @@ type Mats = ReturnType<typeof makeMaterials>
 interface Zone { x: number; y: number; w: number; h: number; type: RoomType; name: string; finish?: FinishId }
 interface Blocker { x: number; z: number; r: number; tallOnly: boolean }
 type MatKey = Exclude<keyof Mats, 'floor' | 'floorTile'>
-interface Item { u: number; v: number; su: number; sv: number; h: number; mat: MatKey; y0?: number; key?: boolean; shape?: 'box' | 'cyl' | 'sphere'; ceil?: boolean; grp?: string }
+interface Item { u: number; v: number; su: number; sv: number; h: number; mat: MatKey; y0?: number; key?: boolean; shape?: 'box' | 'cyl' | 'sphere'; ceil?: boolean; grp?: string; wall?: boolean }
 
 /**
  * Where furniture goes: each room's largest rectangle, or — in an open-plan space with several
@@ -1608,8 +1615,15 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
   const put = (u: number, v: number, su: number, sv: number, h: number, mat: Item['mat'], y0 = 0) => items.push({ u, v, su, sv, h, mat, y0 })
   /** a pendant light hanging from the ceiling: cable, shade, glowing underside */
   const pendant = (u: number, v: number, drop: number) => {
-    if (f.pendants === 'none') return
+    if (f.pendants === 'none' || f.pendants === 'linear') return
     const y = H - drop
+    if (f.pendants === 'glass') {
+      // a clear glass globe with a warm bulb inside
+      items.push({ u, v, su: 0.008, sv: 0.008, h: drop - 0.1, mat: 'dark', y0: y + 0.1, ceil: true })
+      items.push({ u, v, su: 0.24, sv: 0.24, h: 0.24, mat: 'glassLamp', y0: y - 0.14, shape: 'sphere', ceil: true })
+      items.push({ u, v, su: 0.07, sv: 0.07, h: 0.07, mat: 'lamp', y0: y - 0.055, shape: 'sphere', ceil: true })
+      return
+    }
     const globe = f.pendants === 'globe'
     items.push({ u, v, su: 0.008, sv: 0.008, h: drop - 0.2, mat: 'dark', y0: y + 0.2, ceil: true })
     if (globe) items.push({ u, v, su: 0.26, sv: 0.26, h: 0.26, mat: 'lamp', y0: y - 0.05, shape: 'sphere', ceil: true })
@@ -1618,6 +1632,26 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
       items.push({ u, v, su: f.pendants === 'brass' ? 0.3 : 0.13, sv: 0, h: 0.015, mat: 'lamp', y0: y - 0.005, shape: 'cyl', ceil: true })
     }
   }
+  /** a black bar hung on two wires with five spotlights along it (over an island) */
+  const spotBar = (u: number, v: number, L: number) => {
+    const y = H - 0.95
+    for (const k of [-0.42, 0.42]) items.push({ u: u + k * L, v, su: 0.006, sv: 0.006, h: 0.95, mat: 'dark', y0: y, ceil: true })
+    items.push({ u, v, su: L, sv: 0.035, h: 0.035, mat: 'dark', y0: y, ceil: true })
+    for (let k = 0; k < 5; k++) {
+      const uu = u - L / 2 + 0.1 + ((L - 0.2) * k) / 4
+      items.push({ u: uu, v, su: 0.11, sv: 0, h: 0.2, mat: 'dark', y0: y - 0.22, shape: 'cyl', ceil: true })
+      items.push({ u: uu, v, su: 0.09, sv: 0, h: 0.012, mat: 'lamp', y0: y - 0.232, shape: 'cyl', ceil: true })
+    }
+  }
+  /** a tall plant in a dark pot */
+  const plant = (u: number, v: number, tall = 1.4) => {
+    // all or nothing: a pot without its leaves looks wrong
+    const grp = `plant${u.toFixed(2)}${v.toFixed(2)}`
+    items.push({ u, v, su: 0.42, sv: 0, h: 0.5, mat: 'pot', shape: 'cyl', grp })
+    items.push({ u, v, su: 0.75, sv: 0.75, h: 0.75, mat: 'plant', y0: tall - 0.65, shape: 'sphere', grp })
+    items.push({ u, v, su: 0.04, sv: 0.04, h: tall - 0.6, mat: 'timber', y0: 0.5, grp })
+  }
+  const look = f.look
   const area = LU * LV
   if (/laundry|dobi|utility/i.test(name) && LU >= 1.2 && LV >= 1) {
     const x = -LU / 2 + e + 0.32
@@ -1644,6 +1678,45 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
     }
     case 'living': {
       if (LU < 2.8 || LV < 2.4) return items
+      if (look && !/terrace|balcon|deck|roof/i.test(name)) {
+        const sw = Math.min(look.living === 'lounge' ? 3.0 : 2.6, LU - 1.4)
+        const back = LV / 2 - e
+        // the sofa along the far wall, with cushions
+        put(0, back - 0.5, sw, 1.0, 0.42, 'fabric')
+        put(0, back - 0.12, sw, 0.24, 0.8, 'fabric')
+        for (const k of [-0.35, 0, 0.35]) put(k * sw, back - 0.3, 0.45, 0.14, 0.42, k === 0 && look.living === 'sectional' ? 'dark' : 'fabricWarm', 0.42)
+        if (look.living === 'sectional' && LU > 4) {
+          // the L: a chaise coming forward from one end
+          put(-sw / 2 - 0.5, back - 1.0, 1.0, 2.0, 0.42, 'fabric')
+          put(-sw / 2 - 0.88, back - 1.0, 0.24, 2.0, 0.8, 'fabric')
+        }
+        if (look.living !== 'lounge') put(0, 0.1, Math.min(3.2, LU - 0.8), Math.min(2.4, LV - 1.4), 0.01, 'rug')
+        if (look.living === 'lounge') {
+          // round rug, a black low table, two brown poufs
+          items.push({ u: 0, v: 0.1, su: Math.min(3.2, LV - 0.8), sv: 0, h: 0.012, mat: 'rug', shape: 'cyl' })
+          items.push({ u: -0.3, v: 0.2, su: 1.0, sv: 0, h: 0.34, mat: 'dark', shape: 'cyl' })
+          items.push({ u: 0.55, v: -0.35, su: 0.62, sv: 0, h: 0.4, mat: 'fabricWarm', shape: 'cyl' })
+          items.push({ u: -0.45, v: -0.6, su: 0.62, sv: 0, h: 0.4, mat: 'fabricWarm', shape: 'cyl' })
+        } else {
+          put(0, 0.15, 1.4, 0.75, 0.38, 'timber')
+          // two armchairs: cream seats on dark frames (orange cushions in the gallery look)
+          const ac = look.living === 'chairs' ? [[-0.55, -LV / 2 + e + 0.55], [0.55, -LV / 2 + e + 0.55]] : [[LU / 2 - e - 0.5, -0.5], [LU / 2 - e - 0.5, 0.5]]
+          if (LU > 3.6) for (const [u, v] of ac) {
+            put(u, v, 0.78, 0.78, 0.42, 'fabric')
+            put(u, v, 0.86, 0.86, 0.06, 'dark', 0.36)
+            put(u, v + (look.living === 'chairs' ? -0.32 : 0), look.living === 'chairs' ? 0.78 : 0.16, look.living === 'chairs' ? 0.14 : 0.78, 0.75, 'fabric')
+            if (look.living === 'chairs') put(u, v - 0.18, 0.42, 0.12, 0.38, 'fabricWarm', 0.42)
+          }
+          if (look.fireplace) {
+            // a long, low fire in the wall opposite the sofa
+            put(0, -LV / 2 + e + 0.2, Math.min(2.2, LU - 1.2), 0.4, 0.55, 'dark')
+            put(0, -LV / 2 + e + 0.42, Math.min(1.7, LU - 1.6), 0.04, 0.14, 'flame', 0.2)
+          } else if (look.living !== 'chairs') put(0, -LV / 2 + e + 0.22, Math.min(1.9, LU - 1), 0.42, 0.5, 'dark')
+        }
+        if (LU > 3.5) plant(LU / 2 - e - 0.3, back - 0.3, look.living === 'lounge' ? 1.9 : 1.4)
+        if (LU > 5) plant(-LU / 2 + e + 0.3, -LV / 2 + e + 0.3, 1.2)
+        break
+      }
       const sw = Math.min(2.4, LU - 1.4)
       put(0, LV / 2 - e - 0.45, sw, 0.9, 0.42, 'fabric')
       put(0, LV / 2 - e - 0.1, sw, 0.2, 0.82, 'fabric')
@@ -1668,8 +1741,8 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
       const step = tl / seats
       for (let i = 0; i < seats; i++) for (const sv of [-1, 1]) {
         const su = -tl / 2 + step * (i + 0.5)
-        put(su, sv * 0.72, 0.44, 0.42, 0.45, 'fabricWarm')
-        put(su, sv * 0.93, 0.44, 0.05, 0.9, 'fabricWarm')
+        put(su, sv * 0.72, 0.44, 0.42, 0.45, look ? 'fabric' : 'fabricWarm')
+        put(su, sv * 0.93, 0.44, 0.05, 0.9, look ? look.chairBack : 'fabricWarm')
       }
       if (modern) for (let i = 0; i < seats; i++) pendant(-tl / 2 + step * (i + 0.5), 0, 1.1)
       break
@@ -1683,11 +1756,23 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
       for (let i = 0; i < n; i++) {
         const u = start + 0.3 + i * 0.6
         put(u, LV / 2 - e - 0.3, 0.6, 0.6, 0.88, 'cabinet')
+        if (look) items[items.length - 1].wall = true
         put(u, LV / 2 - e - 0.3, 0.6, 0.62, 0.04, 'counter', 0.88)
-        put(u, LV / 2 - e - 0.17, 0.6, 0.35, 0.7, 'cabinet', 1.5)
+        put(u, LV / 2 - e - 0.17, 0.6, 0.35, look?.kitchen === 'tall' ? H - 1.55 : 0.7, 'cabinet', 1.5)
+        if (look) {
+          // stone splashback, and a line of light under the wall units
+          put(u, LV / 2 - e - 0.01, 0.6, 0.02, 0.58, 'counter', 0.92)
+          put(u, LV / 2 - e - 0.3, 0.6, 0.02, 0.012, 'cove', 1.48)
+        }
         if (i === 1) put(u, LV / 2 - e - 0.3, 0.5, 0.45, 0.02, 'steel', 0.92)
       }
-      put(-LU / 2 + e + 0.36, LV / 2 - e - 0.36, 0.7, 0.7, 1.85, 'steel')
+      if (look?.kitchen === 'tall') {
+        // a floor-to-ceiling column with two steel ovens in it
+        const cu = -LU / 2 + e + 0.36, cv = LV / 2 - e - 0.36
+        put(cu, cv, 0.7, 0.7, H - 0.05, 'cabinet')
+        put(cu, cv - 0.36, 0.6, 0.02, 0.58, 'steel', 0.85)
+        put(cu, cv - 0.36, 0.6, 0.02, 0.42, 'steel', 1.48)
+      } else put(-LU / 2 + e + 0.36, LV / 2 - e - 0.36, 0.7, 0.7, 1.85, 'steel')
       if (LV > 3 && LU > 2.8) {
         const iw = Math.min(modern ? 2.4 : 1.6, LU - 1.6)
         if (!modern) put(0.2, -0.3, iw, 0.8, 0.9, 'island')
@@ -1695,15 +1780,34 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
           // a stone island with an overhang, three stools, pendants above
           // one set: if the island can't go in, its stools and lights don't either
           const from = items.length
-          put(0.2, -0.2, iw, 0.7, 0.86, 'island')
-          put(0.2, -0.32, iw + 0.06, 1.0, 0.06, 'island', 0.86)
-          const n = Math.max(2, Math.min(4, Math.floor(iw / 0.6)))
-          for (let k = 0; k < n; k++) {
-            const u = 0.2 - iw / 2 + (iw / n) * (k + 0.5)
-            items.push({ u, v: -1.05, su: 0.38, sv: 0, h: 0.66, mat: 'fabric', shape: 'cyl' })
-            put(u, -1.25, 0.36, 0.04, 0.3, 'fabric', 0.66)
+          const bar = look?.island === 'bar' && LU - 1.6 >= 1.6 + 1.9
+          const w2 = bar ? 1.6 : iw
+          const iu = bar ? -LU / 2 + e + 0.8 + w2 / 2 : 0.2
+          // a stone block with a thick slab top
+          put(iu, -0.2, w2, 0.8, 0.8, 'island')
+          put(iu, -0.25, w2 + 0.04, 0.95, 0.12, 'islandTop', 0.8)
+          if (bar) {
+            // a walnut table runs on from the island, chairs along it
+            const tl = Math.min(2.4, LU / 2 - e - (iu + w2 / 2) - 0.3)
+            const tu = iu + w2 / 2 + tl / 2
+            put(tu, -0.3, tl, 0.9, 0.05, 'timber', 0.72)
+            put(iu + w2 / 2 + tl - 0.1, -0.3, 0.1, 0.7, 0.72, 'dark')
+            const n = Math.max(2, Math.min(3, Math.floor(tl / 0.62)))
+            for (let k = 0; k < n; k++) {
+              const u = tu - tl / 2 + (tl / n) * (k + 0.5)
+              put(u, -1.0, 0.5, 0.48, 0.46, 'fabric')
+              put(u, -1.22, 0.5, 0.08, 0.86, 'fabricWarm')
+            }
+            spotBar(iu + w2 / 2, -0.25, Math.min(2.2, w2 + tl - 0.4))
+          } else {
+            const n = Math.max(2, Math.min(4, Math.floor(iw / 0.6)))
+            for (let k = 0; k < n; k++) {
+              const u = iu - iw / 2 + (iw / n) * (k + 0.5)
+              items.push({ u, v: -1.05, su: 0.38, sv: 0, h: 0.66, mat: 'stool', shape: 'cyl' })
+              put(u, -1.25, 0.36, 0.04, 0.3, 'stool', 0.66)
+            }
+            for (let k = 0; k < 3; k++) pendant(iu - iw / 3 + (iw / 3) * k, -0.25, 1.15)
           }
-          for (let k = 0; k < 3; k++) pendant(0.2 - iw / 3 + (iw / 3) * k, -0.32, 1.15)
           for (let k = from; k < items.length; k++) items[k].grp = 'island'
         }
       }
@@ -1751,7 +1855,7 @@ function layout(type: RoomType, name: string, LU: number, LV: number, f: Finish 
 }
 
 /** Lay out a zone, trying the four mirrorings; keep the one that blocks the fewest doors and windows. */
-function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[], elevation = 0, f: Finish = finishOf('classic'), H = 2.8): THREE.Group | null {
+function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: number) => number, s: number, m: Mats, blockers: Blocker[], elevation = 0, f: Finish = finishOf('classic'), H = 2.8, walls: { ax: number; az: number; bx: number; bz: number }[] = []): THREE.Group | null {
   const W = z.w * s, D = z.h * s
   const cx = X(z.x + z.w / 2), cz = Z(z.y + z.h / 2)
   const alongX = W >= D
@@ -1780,9 +1884,21 @@ function furnish(group: THREE.Group, z: Zone, X: (v: number) => number, Z: (v: n
     if ((du || dv) && !fits(t)) continue
     let cost = Math.abs(du) * 0.05 + Math.abs(dv) * 0.05
     for (const it of items) if (hits(it, t)) cost += it.key ? 100 : it.su * it.sv
+    // units that belong against a wall (a kitchen run) cost more standing in open space
+    for (const it of items) if (it.wall && !backedByWall(it, t)) cost += 0.6
     if (!best || cost < best.cost - 1e-6) best = { t, cost }
   }
   if (!best || best.cost >= 100) return null // the main piece can't go anywhere: leave the room empty
+  function backedByWall(it: Item, t: V) {
+    const u = it.u * t.fu + t.du, v = (it.v + it.sv / 2 + 0.15) * t.fv + t.dv
+    const px = alongX ? cx + u : cx + v, pz = alongX ? cz + v : cz + u
+    return walls.some((w) => {
+      const L2 = (w.bx - w.ax) ** 2 + (w.bz - w.az) ** 2
+      if (L2 < 1e-6) return false
+      const k = Math.max(0, Math.min(1, ((px - w.ax) * (w.bx - w.ax) + (pz - w.az) * (w.bz - w.az)) / L2))
+      return Math.hypot(px - (w.ax + k * (w.bx - w.ax)), pz - (w.az + k * (w.bz - w.az))) < 0.3
+    })
+  }
   // one group per room, so it can step aside when real furniture is placed there
   const zone = new THREE.Group()
   zone.name = `furniture ${z.name}`
@@ -1837,6 +1953,14 @@ function fittings(z: Zone, X: (v: number) => number, Z: (v: number) => number, s
       const can = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 16).translate(px, H - 0.16, pz), m.dark)
       const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.01, 16).translate(px, H - 0.245, pz), m.lamp)
       g.add(can, tip)
+    }
+  }
+  if (f.downlights) {
+    // recessed downlights about every 1.4 m
+    const nx = Math.max(1, Math.round((W - 0.8) / 1.4)), nz = Math.max(1, Math.round((D - 0.8) / 1.4))
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const px = cx - W / 2 + 0.4 + ((W - 0.8) * (i + 0.5)) / nx, pz = cz - D / 2 + 0.4 + ((D - 0.8) * (j + 0.5)) / nz
+      g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.012, 14).translate(px, H - 0.01, pz), m.lamp))
     }
   }
   if (f.ring && z.type === 'living') {

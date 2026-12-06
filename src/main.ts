@@ -1496,6 +1496,28 @@ import { FLOOR_MATS, type FloorMat } from './palette'
     }
     $('save').onclick = saveProjectFile
     $('drawings').onclick = () => void openDrawings()
+    // the control dock folds away to just Orbit / Walk in, and stays as it was left
+    const dock = $('dock'), dockBtn = $('dockMin')
+    const setDock = (min: boolean) => {
+      dock.classList.toggle('min', min)
+      dockBtn.setAttribute('aria-expanded', String(!min))
+      const label = min ? 'Show the controls' : 'Hide the controls'
+      dockBtn.setAttribute('aria-label', label)
+      dockBtn.title = label
+      try { localStorage.setItem('ramani.dockMin', min ? '1' : '0') } catch { /* private browsing */ }
+    }
+    try { setDock(localStorage.getItem('ramani.dockMin') === '1') } catch { setDock(false) }
+    dockBtn.onclick = () => setDock(!dock.classList.contains('min'))
+    // on phones, a swipe on the handle folds or opens it too
+    let swipeY: number | null = null
+    dockBtn.onpointerdown = (e) => { swipeY = e.clientY }
+    dockBtn.onpointerup = (e) => {
+      if (swipeY === null) return
+      const dy = e.clientY - swipeY
+      swipeY = null
+      if (Math.abs(dy) > 24) { e.preventDefault(); setDock(dy > 0); dockBtn.dataset.swiped = '1' }
+    }
+    dockBtn.addEventListener('click', (e) => { if (dockBtn.dataset.swiped) { delete dockBtn.dataset.swiped; e.stopImmediatePropagation() } }, { capture: true })
     $('palette').onclick = () => {
       if (palPanel) { palPanel.close(); return }
       palPanel = new PalettePanel({ project: P, commit: (l) => commit(l), parent: $('studio'), onClose: () => { palPanel = null; $('palette').classList.remove('on'); viewer?.setInset(0, 0) } })

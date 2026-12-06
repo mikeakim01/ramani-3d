@@ -366,3 +366,7 @@ All verified by `tests/e2e/environment.py` (39 checks) unless marked otherwise. 
 ### F67. House colours and finishing materials
 - **Files:** `palette.ts` (facades, roof coverings, floor materials, paints, presets; `chosenFloor`, `finishFloor`), `palette-panel.ts` (the panel), `viewer.ts` (outside faces split from each outside wall and given the facade or feature material with tinted textures; roof coverings; frames, door and inside walls; floor materials; `setInset` keeps the model clear of the panel), `boq/boq.ts` and `boq/prices.ts` (facade, feature, roof and floor lines and prices), `main.ts` (Colours button, room floor picker), `model.ts` (`project.palette`), `types.ts` (`label.floor`).
 - **Status:** ✅ verified (`palette.test.ts` 4; `tests/e2e/demos.py` 55/55; checked by eye in all seven palettes on desktop and phone).
+
+### F68. Interiors after the reference photos; fold-away 3D controls
+- **Files:** `finish.ts` (`look` per finish: kitchen, island, living, fireplace, chair backs; `downlights`; White luxe), `viewer.ts` (modern living, dining and kitchen layouts, spot bar and glass pendants, downlights, wall-backed kitchen runs, all-or-nothing groups), `demos.ts` (townhouse in White luxe), `index.html`, `main.ts` and `style.css` (`#dockMin`, folded state kept in `ramani.dockMin`).
+- **Status:** ✅ verified (`tests/e2e/demos.py` 58/58, `phone.py`, `furniture.py`; each finish checked by eye against its photo).

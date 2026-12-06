@@ -121,7 +121,8 @@
       <button data-k="tl" aria-label="Turn left">⟲</button><button data-k="f" aria-label="Forward">▲</button><button data-k="tr" aria-label="Turn right">⟳</button>
       <button data-k="l" aria-label="Step left">◀</button><button data-k="b" aria-label="Back">▼</button><button data-k="r" aria-label="Step right">▶</button>
     </div>
-    <div class="hud-bottom">
+    <div class="hud-bottom" id="dock">
+      <button class="dock-min" id="dockMin" type="button" aria-expanded="true" aria-controls="dock" aria-label="Hide the controls" title="Hide the controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       <div class="seg" role="group" aria-label="Camera"><svg class="dial" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="#1c1c1e" stroke="rgb(255 255 255 / .18)"/><path d="M6.5 20.5A10 10 0 1 1 23.5 20.5" fill="none" stroke="rgb(255 255 255 / .28)" stroke-width="1.6" stroke-dasharray="1.6 3"/><g class="needle"><path d="M15 15V5.5" stroke="#e10600" stroke-width="2.4" stroke-linecap="round"/></g><circle cx="15" cy="15" r="3" fill="#e10600"/></svg><button id="orbit" class="on">Orbit</button><button id="walk">Walk in</button></div>
       <span class="vsep" aria-hidden="true"></span>
       <div class="chips">

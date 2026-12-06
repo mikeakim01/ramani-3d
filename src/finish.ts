@@ -7,10 +7,11 @@
  *  - Dark luxe: matt black kitchen, grey marble island, dark oak floor, black track spotlights
  *  - Bright gallery: white walls, light herringbone floor, black window frames, a ring light
  *  - Warm modern: cream walls, light oak, stone and timber kitchen, warm cove lighting
+ *  - White luxe: polished white marble, glass balustrades, cove-lit ceilings, cream lounge, brown poufs
  */
 import type { RoomType } from './types'
 
-export type FinishId = 'classic' | 'dark' | 'gallery' | 'warm'
+export type FinishId = 'classic' | 'dark' | 'gallery' | 'warm' | 'white'
 
 /** a floor: planks, herringbone, tiles, marble or plain concrete */
 export interface FloorSpec {
@@ -52,7 +53,23 @@ export interface Finish {
   cove: boolean
   track: boolean
   ring: boolean
-  pendants: 'none' | 'black' | 'globe' | 'brass'
+  pendants: 'none' | 'black' | 'globe' | 'brass' | 'glass' | 'linear'
+  /** recessed downlights in the ceiling */
+  downlights?: boolean
+  /** how the rooms are furnished (modern finishes) */
+  look?: {
+    /** tall: wall units up to the ceiling and a tall oven column (black kitchen); run: wall units over the worktop */
+    kitchen: 'tall' | 'run'
+    /** bar: a timber table runs on from the island with chairs; stools: stools along it */
+    island: 'bar' | 'stools'
+    islandTop: { colour: string; vein?: string }
+    stool: string
+    /** sectional: an L sofa, armchairs and a fireplace wall; chairs: sofa with two armchairs; lounge: long sofa, poufs, a round rug */
+    living: 'sectional' | 'chairs' | 'lounge'
+    fireplace: boolean
+    /** dining chair backs: the seat's fabric, or the accent (plum on velvet chairs) */
+    chairBack: 'fabric' | 'fabricWarm'
+  }
 }
 
 const plank = (colours: string[], line = 'rgba(40,25,12,0.35)', tile = 2.4, rough = 0.55): FloorSpec => ({ kind: 'plank', colours, line, tile, rough })
@@ -80,9 +97,9 @@ export const FINISHES: Finish[] = [
     id: 'dark', name: 'Dark luxe', blurb: 'Matt black kitchen, grey marble island, dark oak floors, black track spotlights.',
     wall: '#cfc9c0', frame: '#141416', door: '#2b221c', mainDoor: '#111113',
     floors: {
-      living: plank(['#5a4536', '#4f3c2f', '#634c3b', '#55412f', '#5e4736', '#4a382b'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
-      bedroom: plank(['#5a4536', '#4f3c2f', '#634c3b', '#55412f', '#5e4736', '#4a382b'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
-      kitchen: plank(['#5a4536', '#4f3c2f', '#634c3b', '#55412f', '#5e4736', '#4a382b'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
+      living: plank(['#4d4037', '#574a40', '#453a31', '#51443a', '#5b4d42', '#42372f'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
+      bedroom: plank(['#4d4037', '#574a40', '#453a31', '#51443a', '#5b4d42', '#42372f'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
+      kitchen: plank(['#4d4037', '#574a40', '#453a31', '#51443a', '#5b4d42', '#42372f'], 'rgba(15,10,5,0.45)', 3.0, 0.5),
       bath: { kind: 'marble', colours: ['#3a3a3c'], line: '#9a968f', tile: 1.6, rough: 0.2 },
       corridor: { kind: 'marble', colours: ['#6f6d6a'], line: '#cfcac2', tile: 2.4, rough: 0.25 },
       garage: { kind: 'conc', colours: ['#8e918e'], line: '', tile: 3, rough: 0.85 },
@@ -91,7 +108,8 @@ export const FINISHES: Finish[] = [
     cabinet: '#1d1d1f', counter: { colour: '#1a1a1c', vein: '#8d877e' }, island: { colour: '#7d7b78', vein: '#e4e0d8' },
     fabric: '#55565c', fabricWarm: '#5b4a52', linen: '#d9d5ce', timber: '#3d2f26', dark: '#18181a', rug: '#8a8780',
     tread: '#3d2f26', rail: '#121214',
-    cove: false, track: true, ring: false, pendants: 'black',
+    cove: false, track: true, ring: false, pendants: 'linear',
+    look: { kitchen: 'tall', island: 'bar', islandTop: { colour: '#7d7b78', vein: '#e4e0d8' }, stool: '#55565c', living: 'sectional', fireplace: false, chairBack: 'fabricWarm' },
   },
   {
     id: 'gallery', name: 'Bright gallery', blurb: 'White walls, light herringbone floors, black window frames and a ring light.',
@@ -108,7 +126,8 @@ export const FINISHES: Finish[] = [
     cabinet: '#f4f3f0', counter: { colour: '#f1f0ec', vein: '#c5c0b6' }, island: { colour: '#3b3e43' },
     fabric: '#ece6dc', fabricWarm: '#d9672e', linen: '#f6f4ef', timber: '#2a2a2d', dark: '#232326', rug: '#c9c2b6',
     tread: '#cfc7ba', rail: '#17171a',
-    cove: false, track: false, ring: true, pendants: 'globe',
+    cove: false, track: false, ring: true, pendants: 'glass', downlights: true,
+    look: { kitchen: 'run', island: 'stools', islandTop: { colour: '#f1f0ec', vein: '#c5c0b6' }, stool: '#ece6dc', living: 'chairs', fireplace: false, chairBack: 'fabric' },
   },
   {
     id: 'warm', name: 'Warm modern', blurb: 'Cream walls, light oak, a stone and timber kitchen, warm cove lighting.',
@@ -116,16 +135,35 @@ export const FINISHES: Finish[] = [
     floors: {
       living: plank(['#cdb08c', '#d4b893', '#c5a882', '#d9bf9c', '#c9ab86', '#d1b48f'], 'rgba(90,60,30,0.28)', 3.0, 0.55),
       bedroom: plank(['#cdb08c', '#d4b893', '#c5a882', '#d9bf9c', '#c9ab86', '#d1b48f'], 'rgba(90,60,30,0.28)', 3.0, 0.55),
-      kitchen: tiles('#e7e0d3', '#d3cab9', 1.2, 0.35),
+      kitchen: plank(['#cdb08c', '#d4b893', '#c5a882', '#d9bf9c', '#c9ab86', '#d1b48f'], 'rgba(90,60,30,0.28)', 3.0, 0.55),
       bath: tiles('#e9e3d8', '#d5ccbd', 0.8, 0.3),
       corridor: plank(['#cdb08c', '#d4b893', '#c5a882', '#d9bf9c', '#c9ab86', '#d1b48f'], 'rgba(90,60,30,0.28)', 3.0, 0.55),
       garage: { kind: 'conc', colours: ['#aaa69f'], line: '', tile: 3, rough: 0.85 },
       terrace: { kind: 'deck', colours: ['#a07a55', '#ab8560', '#94704d'], line: 'rgba(40,25,10,0.5)', tile: 2.4, rough: 0.7 },
     },
     cabinet: '#c19a70', counter: { colour: '#f3efe7', vein: '#d6cdbd' }, island: { colour: '#e9e3d8', vein: '#cfc4b2' },
-    fabric: '#e5dccd', fabricWarm: '#8a5a38', linen: '#f5f1e8', timber: '#5a4030', dark: '#2a2622', rug: '#d8cfbf',
+    fabric: '#e8e1d4', fabricWarm: '#8a5a38', linen: '#f5f1e8', timber: '#4a3427', dark: '#1f1c1a', rug: '#d8cfbf',
     tread: '#c9a77f', rail: '#2a2622',
-    cove: true, track: false, ring: false, pendants: 'brass',
+    cove: true, track: false, ring: false, pendants: 'glass', downlights: true,
+    look: { kitchen: 'run', island: 'stools', islandTop: { colour: '#f3efe7', vein: '#d6cdbd' }, stool: '#1d1d1f', living: 'sectional', fireplace: true, chairBack: 'fabric' },
+  },
+  {
+    id: 'white', name: 'White luxe', blurb: 'Polished white marble floors, glass balustrades, cove-lit ceilings, a cream lounge with brown poufs.',
+    wall: '#f6f5f2', frame: '#141416', door: '#efece6', mainDoor: '#141416',
+    floors: {
+      living: { kind: 'marble', colours: ['#f1efea'], line: '#d9d4ca', tile: 2.4, rough: 0.12 },
+      bedroom: plank(['#d8c7ae', '#dfcfb7', '#d2c0a6', '#e3d4bd'], 'rgba(90,70,40,0.25)', 3.0, 0.5),
+      kitchen: { kind: 'marble', colours: ['#f1efea'], line: '#d9d4ca', tile: 2.4, rough: 0.12 },
+      bath: { kind: 'marble', colours: ['#f4f2ee'], line: '#c9c3b8', tile: 1.6, rough: 0.12 },
+      corridor: { kind: 'marble', colours: ['#f1efea'], line: '#d9d4ca', tile: 2.4, rough: 0.12 },
+      garage: { kind: 'conc', colours: ['#b9bab7'], line: '', tile: 3, rough: 0.8 },
+      terrace: { kind: 'deck', colours: ['#a88f74', '#b39a7e', '#9d856b'], line: 'rgba(40,30,20,0.45)', tile: 2.4, rough: 0.7 },
+    },
+    cabinet: '#f2f1ee', counter: { colour: '#f4f2ee', vein: '#cfc9be' }, island: { colour: '#f4f2ee', vein: '#cfc9be' },
+    fabric: '#ece7df', fabricWarm: '#6b4a3a', linen: '#f6f4ef', timber: '#3a2c24', dark: '#0f0f11', rug: '#d3cdc3',
+    tread: '#f1efea', rail: '#141416',
+    cove: true, track: false, ring: false, pendants: 'none', downlights: true,
+    look: { kitchen: 'run', island: 'stools', islandTop: { colour: '#f4f2ee', vein: '#cfc9be' }, stool: '#ece7df', living: 'lounge', fireplace: false, chairBack: 'fabric' },
   },
 ]
 

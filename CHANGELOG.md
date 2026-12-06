@@ -3,6 +3,36 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Interiors to match the reference photos; fold-away controls (7 December 2026)
+
+### Added
+- **Fold the 3D controls away**: a handle on top of the controls on phones (tap, or swipe down or up) and a chevron button on wide screens. Folded, only Orbit / Walk in stays. It is remembered next time.
+- **White luxe** finish, from the fourth photo:
+  - polished white marble floors and white stone stair treads;
+  - cove lighting and downlights;
+  - a long cream sofa with brown cushions, a black low table and two brown poufs on a round rug;
+  - tall plants.
+- The **townhouse** demo now shows White luxe, with glass stair balustrades.
+
+### Changed
+- **Dark luxe** now follows the black kitchen photo:
+  - wall units up to the ceiling, and a tall column with two steel ovens;
+  - a black marble worktop and splashback, with a line of light under the wall units;
+  - a grey marble block island with a thick slab top, and a walnut table running on from it;
+  - grey velvet chairs with plum backs, a black bar of five spotlights hung over the island, and a greyer dark oak floor.
+- **Warm modern** now follows the double-height living photo:
+  - an L-shaped cream sectional with brown and black cushions, a dark timber coffee table and two cream armchairs on dark frames;
+  - a long fire in the wall opposite the sofa;
+  - clear glass globe pendants and black bar stools;
+  - light oak in the kitchen too, and downlights.
+- **Bright gallery** now follows the white herringbone photo:
+  - two cream armchairs with orange cushions at a black coffee table;
+  - clear glass pendants;
+  - a dark island with a white stone top;
+  - downlights.
+- Modern kitchens keep their units against a wall rather than standing in open space. Plants and island sets go in whole or not at all.
+- The Classic look is unchanged.
+
 ## House colours and finishing materials (6 December 2026)
 
 ### Added

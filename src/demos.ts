@@ -346,7 +346,7 @@ export const DEMOS: BuildingDef[] = [
     ],
   },
   {
-    id: 'townhouse', name: 'Three-storey townhouse', kind: 'Townhouse', finish: 'gallery', roof: 'gable',
+    id: 'townhouse', name: 'Three-storey townhouse', kind: 'Townhouse', finish: 'white', roof: 'gable',
     blurb: 'A narrow plot used to the full: garage and kitchen-dining on the ground, living and study above, two bedrooms on top.',
     floors: [
       {
@@ -360,13 +360,13 @@ export const DEMOS: BuildingDef[] = [
           { a: 'Garage', b: 'out', side: 'S', w: 2.6, style: 'sliding' },
           { a: 'Dining', b: 'out', side: 'N', w: 2.4, style: 'sliding' },
         ],
-        stairs: [{ x: 5.85, y: 13.3, dir: N, width: 1.0, kind: 'straight', rail: 'steel', open: true }],
+        stairs: [{ x: 5.85, y: 13.3, dir: N, width: 1.0, kind: 'straight', rail: 'glass', open: true }],
       },
       {
         name: 'First floor', elevation: 3, wallHeight: 2.85,
         rooms: [R('Living room', 'living', 0, 0, 6.5, 7), R('Study', 'office', 0, 7, 3.6, 14), R('Landing', 'corridor', 3.6, 7, 6.5, 14)],
         doors: [{ a: 'Landing', b: 'Living room', w: 1.0, style: 'opening', at: 0.75 }, { a: 'Study', b: 'Landing', w: 0.85, at: 0.9 }],
-        stairs: [{ x: 4.4, y: 7.7, dir: S, width: 0.95, kind: 'straight', rail: 'steel', open: true }],
+        stairs: [{ x: 4.4, y: 7.7, dir: S, width: 0.95, kind: 'straight', rail: 'glass', open: true }],
       },
       {
         name: 'Second floor', elevation: 6, wallHeight: 2.85,
