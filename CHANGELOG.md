@@ -3,6 +3,12 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Build screen fix on iPhone (6 December 2026)
+
+### Fixed
+- **Build screen on iPhone**: the drawing slid over the big percentage and hid the caption under it. In Safari the one-column grid measured its row before the drawing had its width; on narrow screens the screen is now a plain column.
+- **Status bar**: stays dark on the build screen and in the 3D view (both always dark), also when the phone is in light mode.
+
 ## Rosso Glass: the new look, for desktop, iPhone and Android (6 December 2026)
 
 ### Changed

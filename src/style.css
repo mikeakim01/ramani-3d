@@ -404,9 +404,13 @@ td:last-child { text-align: right; padding-left: 12px }
 .ld-scan { position: absolute; left: 0; right: 0; height: 3px; background: var(--rosso-hi); box-shadow: 0 0 18px 4px rgb(255 42 26 / .45); animation: scan 2.4s ease-in-out infinite alternate }
 .ld-cap { margin: 0; font: 500 13px var(--font); color: #8e8e93 }
 @media (max-width: 860px) {
-  .loader { grid-template-columns: 1fr; align-content: start; overflow-y: auto; gap: 18px; padding: 28px 18px }
-  .ld-right { order: -1 }
-  .ld-frame { --mh: 34vh }
+  /* one column that scrolls. A flex column, not a grid: Safari sized the grid row before the plan's
+     width was known, so the plan spilled over the percentage below it */
+  .loader { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow-y: auto; overscroll-behavior: contain; gap: 18px; padding: calc(20px + var(--safe-t)) max(18px, var(--safe-r)) calc(24px + var(--safe-b)) max(18px, var(--safe-l)) }
+  .loader > * { flex: none }
+  .ld-right { order: -1; max-height: none; min-height: auto }
+  .ld-plan, .ld-cap { flex: none }
+  .ld-frame { --mh: 34vh; --mh: 34svh }
   .ld-pct { font-size: 96px }
   .ld-attempts li { padding: 8px 0 }
 }

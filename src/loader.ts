@@ -1,6 +1,7 @@
 import type { Attempt } from './pipeline'
 import type { Project } from './types'
 import { len, solidPieces } from './geometry'
+import { darkChrome } from './chrome'
 
 /**
  * Full-screen build screen shown while the plan is read and checked.
@@ -69,6 +70,7 @@ export class Loader {
       this.onStop?.()
     }
     document.body.append(r)
+    darkChrome('loader', true)
     requestAnimationFrame(() => r.classList.add('in'))
     this.loop()
   }
@@ -169,6 +171,7 @@ export class Loader {
     this.root.classList.add('out')
     await new Promise((r) => setTimeout(r, 900))
     this.root.remove()
+    darkChrome('loader', false)
   }
 }
 

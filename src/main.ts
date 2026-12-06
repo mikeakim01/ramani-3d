@@ -20,6 +20,7 @@ import { DOOR_STYLES, DOOR_WIDTHS, WALL_THICKNESS, WINDOW_STYLES, WINDOW_WIDTHS,
 import type { TextBox } from './ocr'
 import { Loader } from './loader'
 import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type RoomType } from './types'
+import { darkChrome } from './chrome'
 
 {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -147,6 +148,7 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     $('appfoot').hidden = n !== 1
     $('desk').hidden = n < 2 || n > 7
     $('studio').hidden = n !== 8
+    darkChrome('studio', n === 8)
     for (const li of document.querySelectorAll<HTMLLIElement>('#stepper li')) {
       const s = Number(li.dataset.step)
       li.classList.toggle('now', s === n)
