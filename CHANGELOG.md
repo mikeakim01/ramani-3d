@@ -3,6 +3,19 @@
 All notable changes to Ramani 3D. Newest first. Dates are when the change was committed.
 Known problems that are not yet fixed live in `docs/OUTSTANDING_ISSUES.md`.
 
+## Rosso Glass: the new look, for desktop, iPhone and Android (6 December 2026)
+
+### Changed
+- **New look** across the app (start, plan steps, 3D view, Environment Studio, dialogs, Cost and Site panels, loader, status page): racing red on graphite (dark) or paper (light), glass bars and panels, rounded cards, pill buttons in sentence case, Inter with italic Inter Tight for figures. Titillium Web is no longer loaded.
+- **App bar**: a red cube mark and an Apple-style segmented step control.
+- **3D view**: the controls sit in a floating glass dock with a small drive-mode dial on Orbit / Walk in; icons on Snapshot, Drawings, Cost, 3D file and Save. On phones the dock is a sheet along the bottom with the actions as an icon tab bar.
+- **Plan toolbar**: tool names only; a tool's how-to shows while it is on, so the bar stays one row.
+- **Dialogs**: rounded with a blurred backdrop; on phones they rise from the bottom as sheets with a grabber, and their buttons stay in view while they scroll.
+
+### Added
+- **Figures in the 3D view** (wide screens): floor area, floors, rooms and the cost estimate in millions of shillings.
+- **iPhone and Android**: full-screen layout around the notch and home bar (safe areas), home-screen app settings (status bar, title, theme colour for light and dark), Apple touch icon, a maskable Android icon and a 192 px icon, 44 px touch targets, 16 px text fields so iOS does not zoom in, no double-tap zoom on controls.
+
 ## Real prices: quotes, price sheets, a price book and a likely range (4 December 2026)
 
 ### Added

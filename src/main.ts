@@ -206,7 +206,11 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
       b.dataset.tool = t
       b.title = `${m.label} (${m.key})`
       b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${m.icon}"/></svg>`
-      b.append(el('span', '', m.label))
+      // the name always; how to use it only while the tool is on, so the bar stays one row
+      const [name, how] = m.label.split(' · ')
+      const sp = el('span', '', name)
+      if (how) sp.append(el('small', '', ` · ${how}`))
+      b.append(sp)
       b.onclick = () => selectTool(t)
       bar.append(b)
     }
@@ -1236,6 +1240,31 @@ import { DEFAULTS, ROOM_TYPES, emptyPlanPx, len, roomColor, uid, type Room, type
     const nf = P().levels.filter((l) => l.walls.length).length
     $('projTitle').textContent = P().name
     $('projStats').textContent = `${nf > 1 ? `${nf} floors · ` : ''}${fmt(all.flat().reduce((a, r) => a + r.area, 0), 0)} m² · ${all.flat().length} rooms · ${ops.filter((o) => o.kind === 'door').length} doors · ${ops.filter((o) => o.kind === 'window').length} windows`
+    showTele(all.flat().reduce((a, r) => a + r.area, 0), Math.max(1, nf), all.flat().length)
+  }
+  /** the figures panel in the 3D view (wide screens only): area, floors, rooms and the cost estimate */
+  let teleTimer = 0
+  const teleWide = matchMedia('(min-width: 1101px) and (min-height: 641px)')
+  function showTele(area: number, floors: number, rooms: number) {
+    const dl = $('hudTele')
+    const row = (label: string, value: string, unit = '', cls = '') => {
+      const d = document.createElement('div'); if (cls) d.className = cls
+      const dt = document.createElement('dt'); dt.textContent = label
+      const dd = document.createElement('dd'); dd.textContent = value
+      if (unit) { const u = document.createElement('small'); u.textContent = unit; dd.append(u) }
+      d.append(dt, dd); return d
+    }
+    if (!area) { dl.replaceChildren(); return }
+    dl.replaceChildren(row('Floor area', fmt(area, 0), 'm²'), row('Floors', String(floors)), row('Rooms', String(rooms)))
+    clearTimeout(teleTimer)
+    if (!teleWide.matches) return
+    teleTimer = window.setTimeout(async () => {
+      try {
+        const { buildBoq } = await import('./boq/boq')
+        const b = buildBoq(P(), P().boq)
+        if (b.total > 0 && dl.isConnected) dl.append(row('Estimate', (b.total / 1e6).toFixed(b.total < 1e8 ? 1 : 0), 'M TZS', 'tele-cost'))
+      } catch { /* the estimate is a nicety here; the Cost panel shows any problem */ }
+    }, 400)
   }
   /** keep the person informed if the browser drops the 3D context, and recover */
   let lostTimer = 0
